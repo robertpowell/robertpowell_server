@@ -1,8 +1,3 @@
-/* robertpowell.net - hand-written stylesheet, 2026-11-06.
-   Replaces Bootstrap 4.5 (160 KB) with only the pieces this site uses, keeping the same look:
-   reboot, container/row/cols, dark fixed navbar with a collapse, jumbotron, modal, and a few utilities.
-   Icon rules live in icons.css; the author styles that used to be main.css are at the end. */
-
 @font-face {
     font-family: "Montserrat";
     src: url("../fonts/montserrat-latin.woff2") format("woff2");
@@ -10,7 +5,6 @@
     font-display: swap;
 }
 
-/* ---- reboot ---- */
 *, *::before, *::after { box-sizing: border-box; }
 html { font-family: sans-serif; line-height: 1.15; -webkit-text-size-adjust: 100%; }
 body { margin: 0; font-family: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -29,7 +23,6 @@ button { margin: 0; font-family: inherit; font-size: inherit; line-height: inher
 img { vertical-align: middle; border-style: none; }
 footer { display: block; }
 
-/* ---- layout ---- */
 .container { width: 100%; padding-right: 15px; padding-left: 15px; margin-right: auto; margin-left: auto; }
 @media (min-width: 576px)  { .container { max-width: 540px; } }
 @media (min-width: 768px)  { .container { max-width: 720px; } }
@@ -54,7 +47,6 @@ footer { display: block; }
     .offset-lg-2 { margin-left: 16.666667%; }
 }
 
-/* ---- navbar (navbar-expand-lg navbar-dark bg-dark fixed-top) ---- */
 .navbar { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: .5rem 1rem; }
 .fixed-top { position: fixed; top: 0; right: 0; left: 0; z-index: 1030; }
 .navbar-brand { display: inline-block; padding-top: .3125rem; padding-bottom: .3125rem; margin-right: 1rem; font-size: 1.25rem; line-height: inherit; white-space: nowrap; }
@@ -78,12 +70,10 @@ footer { display: block; }
 }
 .nav-link:hover { text-decoration: none; }
 
-/* ---- jumbotron ---- */
 .jumbotron { padding: 2rem 1rem; margin-bottom: 2rem; background-color: #e9ecef; border-radius: .3rem; }
 @media (min-width: 576px) { .jumbotron { padding: 4rem 2rem; } }
 .jumbotron-fluid { padding-right: 0; padding-left: 0; border-radius: 0; }
 
-/* ---- modal, now a native <dialog> ---- */
 dialog.modal { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
                background: transparent; color: inherit; overflow-x: hidden; overflow-y: auto; }
 dialog.modal::backdrop { background-color: rgba(0, 0, 0, .5); }
@@ -104,7 +94,6 @@ dialog.modal::backdrop { background-color: rgba(0, 0, 0, .5); }
 .btn-info { color: #fff; background-color: #17a2b8; border-color: #17a2b8; }
 .btn-info:hover { filter: brightness(.92); }
 
-/* ---- utilities ---- */
 .text-center { text-align: center !important; }
 .text-right { text-align: right !important; }
 .text-justify { text-align: justify !important; }
@@ -123,7 +112,6 @@ dialog.modal::backdrop { background-color: rgba(0, 0, 0, .5); }
 .mt-4 { margin-top: 1.5rem !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-/* ---- author styles (formerly main.css) ---- */
 h1, h2, h3, p { font-family: "Montserrat", sans-serif; }
 .logo h1 { color: white; background-color: #fa4a04; border-radius: 10px; }
 .sublogo { font-size: 4vw; }
@@ -135,7 +123,6 @@ h1, h2, h3, p { font-family: "Montserrat", sans-serif; }
 .mid { background-color: #eaecef; padding-bottom: 0; }
 .smimage { margin: 0 auto; width: 25%; }
 
-/* ---- light navbar, always expanded (404 page) ---- */
 .navbar-expand { flex-flow: row nowrap; justify-content: flex-start; }
 .navbar-expand .navbar-nav { flex-direction: row; }
 .navbar-expand .navbar-nav .nav-link { padding-right: .5rem; padding-left: .5rem; }
@@ -144,4 +131,4 @@ h1, h2, h3, p { font-family: "Montserrat", sans-serif; }
 .navbar-light .navbar-nav .nav-link { color: rgba(0, 0, 0, .5); }
 .navbar-light .navbar-nav .nav-link:hover { color: rgba(0, 0, 0, .7); }
 .navbar-light .navbar-nav .active > .nav-link { color: rgba(0, 0, 0, .9); }
-.navbar-brand.nav-link { display: inline-block; }   /* 404 page: the "Here" link stays inline, as Bootstrap's rule order had it */
+.navbar-brand.nav-link { display: inline-block; }

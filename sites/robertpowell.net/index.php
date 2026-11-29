@@ -18,9 +18,7 @@ if ($isAllowed == 0) {
 
 include ('header.php');
 ?>
-    <!-- Main content -->
     <div id="main" role="main" class="container">
-        <!-- A row of columns -->
         <div class="row">
             <div class="col-sm-4 col-md-4"> 
                 <h2>
@@ -57,15 +55,15 @@ include ('header.php');
                 <p>Digital evidence collection, timelines and forensic analysis of data and evidence continues to be the bedrock of my work.</p>
             </div>
             <div class="col-sm-4 col-md-4">
-                <h2><i id="contact" class="fa-duotone fa-inbox-in" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Contact me</h2>
+                <h2><i id="contact-col-icon" class="fa-duotone fa-inbox-in" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Contact me</h2>
                 <ul class="pl-2" style="list-style-type:none;">
                     <p>Please contact me for further information.</p>
                     <p></p>
                 <p></p>
                 <hr>
+                </ul>
             </div>
         </div>
-    <!-- /container -->
 
     <?php
     // this event added to allow stats to work correctly

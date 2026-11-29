@@ -1,8 +1,3 @@
-/* /polar/polar.js — reports how much of the video was watched to beacon.php (same folder).
- * One session id per page load. Events: open, play, tick (every 10 s while playing), pause, seek, ended,
- * hide (tab hidden), close (page left), error. Each carries the current position, the furthest point reached,
- * the total seconds actually played (the union of the browser's played ranges, so skipping ahead does not
- * count) and the video length. Nothing is stored in the browser. */
 (function () {
   'use strict';
   var v = document.getElementById('v');

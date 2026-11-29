@@ -311,7 +311,6 @@ function hc_qr_card(): string {
   .qrc.shown .after { display:block; }
   .qrc.shown .before, .qrc.shown .rv, .qrc.shown .rvk { display:none; }
   .qrc.off { display:none; }
-  /* slide-to-reveal track: same idiom as the form's slide-to-send, a little smaller */
   .qrc .rv { position:relative; height:48px; border-radius:24px; background:var(--cf-track,var(--track,#e2e8f0)); border:1px solid var(--cf-line,var(--line,#cbd5e1));
              user-select:none; -webkit-user-select:none; touch-action:pan-y; overflow:hidden; margin-top:.4rem; }
   .qrc .rv .fill { position:absolute; inset:0; width:0; background:var(--cf-accent,var(--accent,#0f172a)); opacity:.14; transition:width .05s linear; }

@@ -62,3 +62,9 @@ Header always set Cross-Origin-Resource-Policy "same-origin"
 #Header always set Referrer-Policy "same-origin"
 # Header always set Feature-Policy "fullscreen 'none'; microphone 'none'"
 #Header set Permissions-Policy "geolocation=(self 'https://robertpowell.net'), microphone=()"
+
+# Include files are not pages: asked for directly they gave half a page (header.php),
+# a PHP error (footer.php) or a stray visit record (track.php). 2026-11-29.
+<FilesMatch "^(header|footer|track|check_allowed_ip)\.php$">
+    Require all denied
+</FilesMatch>

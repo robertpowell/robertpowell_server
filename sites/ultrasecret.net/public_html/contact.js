@@ -1,17 +1,13 @@
-/* Slide-to-send. The drag itself is the "are you human" check: the server wants a real
-   drag (elapsed time + a stream of pointer moves) plus a single-use token issued with the page. */
 (function () {
   'use strict';
   var form = document.getElementById('cf'), slide = document.getElementById('slide'),
       knob = document.getElementById('knob'), fill = slide.querySelector('.fill'),
       hint = slide.querySelector('.hint .txt'), status = document.getElementById('status');
   var dragging = false, startX = 0, startT = 0, moves = 0, pos = 0, max = 0, done = false, holdT = 0, holdTimer = null;
-  /* Telemetry: sampled [ms since drag start, knob x px] pairs plus how the drag was made. Sent with the
-     message purely as evidence of what the "human check" actually saw. */
+
   var path = [], input = '', maxSamples = 400;
   function sample(t, x) { if (path.length < maxSamples) path.push([Math.round(t), Math.round(x)]); }
 
-  /* ---- "encrypt on the fly": overlay the typed text with churning glyphs as the lock moves right ---- */
   var CIPHER_FIELDS = ['name', 'email', 'subject', 'message'];
   var GLYPHS = '0123456789ABCDEF#%&@?*+=/\\|<>~^!$§¤¶Ø∆λ∑πΩ¥£€';
   var cipher = { on: false, items: [] };
@@ -25,7 +21,7 @@
       ov.style.width = el.offsetWidth + 'px'; ov.style.height = el.offsetHeight + 'px';
       ['paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderRightWidth',
        'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'borderRadius', 'textAlign'].forEach(function (k) { ov.style[k] = cs[k]; });
-      if (el.tagName === 'TEXTAREA') { ov.classList.add('multi'); el.scrollTop = 0; ov.scrollTop = 0; }   /* start the reveal from the top */
+      if (el.tagName === 'TEXTAREA') { ov.classList.add('multi'); el.scrollTop = 0; ov.scrollTop = 0; }
       ov.style.borderStyle = 'solid'; ov.style.borderColor = 'transparent';
       el.parentNode.appendChild(ov); el.classList.add('ciphered');
       var mask = [], i; for (i = 0; i < el.value.length; i++) mask.push(GLYPHS.charAt(Math.floor(Math.random() * GLYPHS.length)));
@@ -37,7 +33,7 @@
     cipher.items.forEach(function (it) { it.el.classList.remove('ciphered'); if (it.ov.parentNode) it.ov.parentNode.removeChild(it.ov); });
     cipher.items = [];
   }
-  /* p in 0..1: characters up to p*len show their fixed random glyph; a character keeps the first glyph it was given */
+
   function cipherRender(p) {
     if (!cipher.on) return;
     cipher.items.forEach(function (it) {
@@ -51,7 +47,7 @@
     });
   }
   var churn = null;
-  function churnStart() { /* glyphs are fixed per drag; nothing to animate between knob moves */ }
+  function churnStart() {  }
   function churnStop() { if (churn) { clearInterval(churn); churn = null; } }
 
   function travel() { return slide.clientWidth - knob.offsetWidth - 6; }
@@ -67,14 +63,14 @@
     hint.textContent = 'Slide to send';
     if (msg) { status.textContent = msg; status.className = 'status ' + (cls || 'bad'); }
   }
-  /* Plain text only: < and > are removed the moment they are typed or pasted. The server refuses them too. */
+
   ['name', 'email', 'subject', 'message'].forEach(function (n) {
     var el = form.querySelector('[name="' + n + '"]'); if (!el) return;
     el.addEventListener('input', function () {
       if (!/[<>]/.test(el.value)) return;
       var s = el.selectionStart, gone = (el.value.slice(0, s).match(/[<>]/g) || []).length;
       el.value = el.value.replace(/[<>]/g, '');
-      try { el.setSelectionRange(s - gone, s - gone); } catch (e) { /* type=email has no selection API */ }
+      try { el.setSelectionRange(s - gone, s - gone); } catch (e) {  }
       var p = form.querySelector('.err[data-for="' + n + '"]'); if (p) p.textContent = 'Plain text only: < and > were removed.';
     });
   });
@@ -116,7 +112,6 @@
   knob.addEventListener('pointercancel', end);
   knob.addEventListener('lostpointercapture', end);
 
-  /* Keyboard: hold Space for a second; auto-repeat supplies the "moves". */
   knob.addEventListener('keydown', function (e) {
     if (e.key !== ' ' && e.key !== 'Enter') return; e.preventDefault();
     if (done || slide.classList.contains('busy')) return;
@@ -140,7 +135,7 @@
     fetch('/contact.php', { method: 'POST', body: new FormData(form), headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
       .then(function (r) {
         return r.json().then(function (j) { return { s: r.status, j: j }; }, function () {
-          /* not JSON: the request never reached the form (web application firewall or server error) */
+
           return { s: r.status, j: { error: r.status === 403 ? 'The server refused this message. Plain text only, please.'
                                                                : 'Something went wrong (HTTP ' + r.status + '). Please try again.' } };
         });
@@ -153,7 +148,7 @@
           form.classList.add('sent'); slide.classList.add('locked');
           status.textContent = (j.message || 'Your message has been sent.') + ' Taking you back to the front page in 5 seconds.';
           status.className = 'status ok';
-          setTimeout(function () { location.replace('/'); }, 5000);   /* replace: Back won't return to a spent form */
+          setTimeout(function () { location.replace('/'); }, 5000);
           return;
         }
         if (j.fields) {
@@ -171,12 +166,9 @@
   }
 
   window.addEventListener('resize', function () { if (done) setPos(travel()); });
-  form.addEventListener('submit', function (e) { e.preventDefault(); });   /* the slide is the only way to send */
+  form.addEventListener('submit', function (e) { e.preventDefault(); });
 })();
 
-/* One-visit QR address, slide to reveal. The page HTML carries no address: when the visitor drags the
-   small knob across (or holds Space), we ask the server for one, bound to this page's form token and
-   carrying the drag's timing, and draw it in. Scrapers, and scripts that merely load the page, get nothing. */
 (function () {
   'use strict';
   var card = document.getElementById('qrc'), box = document.getElementById('qrbox'), link = document.getElementById('qraddr'),

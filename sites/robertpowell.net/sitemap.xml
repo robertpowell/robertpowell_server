@@ -2,14 +2,14 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://robertpowell.net/</loc>
-    <lastmod>2026-08-25T14:15:10+00:00</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>1.00</priority>
+    <lastmod>2026-11-29</lastmod>
+  </url>
+  <url>
+    <loc>https://robertpowell.net/contact.php</loc>
+    <lastmod>2026-11-29</lastmod>
   </url>
   <url>
     <loc>https://robertpowell.net/privacy.php</loc>
-    <lastmod>2026-08-25T14:15:10+00:00</lastmod>
-    <changefreq>yearly</changefreq>
-    <priority>0.50</priority>
+    <lastmod>2026-11-29</lastmod>
   </url>
 </urlset>

@@ -1,0 +1,5 @@
+# Retention (29 Nov 2026, RP): visitor records and contact messages older than 7 years are deleted, as the
+# sites' privacy policies say. Daily at 04:40 UTC, clear of the 03:30 backup and the 05:20 reboot slot.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+40 4 * * * root /usr/local/sbin/visits-retention >> /var/log/visits-retention.log 2>&1

@@ -19,9 +19,9 @@
 
   <h2>Who else sees it</h2>
   <ul>
-    <li><strong>Location lookup.</strong> To turn an IP address into an approximate place, the address is sent to a third-party geolocation service. Only the IP address is sent; the reply is a town, region and country estimate.</li>
+    <li><strong>Location lookup.</strong> An IP address is turned into an approximate place (a town, region and country estimate) on this server. The address is not sent to anyone else for this.</li>
     <li><strong>Email.</strong> Contact messages are delivered to a mailbox at a third-party email provider. The email carries your message and the sender details listed above.</li>
-    <li><strong>Hosting.</strong> The site runs on a server hosted by a third-party provider in the European Union. Data is not otherwise transferred outside the UK or EU.</li>
+    <li><strong>Hosting.</strong> The site runs on a server hosted by a third-party provider in the United Kingdom.</li>
     <li><strong>Abuse prevention.</strong> Addresses that probe or attack the site are blocked automatically and the block list is kept for the same period as the logs.</li>
   </ul>
 
@@ -31,5 +31,5 @@
   <h2>Contact form specifics</h2>
   <p>The form uses a slide-to-send control and rate limits instead of a third-party CAPTCHA, so nothing about you is sent to a CAPTCHA provider. A short-lived token is embedded in the page to confirm the message came from the form; it is not a cookie and it identifies the page load, not you. Your email address is used only to reply to you.</p>
 
-  <p class="muted">Last updated 4 September 2026.</p>
+  <p class="muted">Last updated 29 November 2026.</p>
 </article>

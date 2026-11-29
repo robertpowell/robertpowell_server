@@ -30,8 +30,7 @@ header("X-Frame-Options: DENY");   // OWASP review 2026-09-05: legacy twin of fr
 
 // Canonical URL. The host is HARD-CODED rather than taken from $_SERVER['HTTP_HOST']
 // so a spoofed Host header cannot inject a foreign canonical, and so that
-// www.robertpowell.net (a ServerAlias with no redirect, serving identical content)
-// canonicalises to the non-www form used in sitemap.xml.
+// the page always names the non-www form used in sitemap.xml (www redirects there).
 // "/index.php" and "/" are byte-identical, so index.php canonicalises to "/".
 $canonical_path = $_SERVER['SCRIPT_NAME'] ?? '/';
 if ($canonical_path === '/index.php') { $canonical_path = '/'; }
@@ -49,15 +48,11 @@ $asset = function (string $path): string { return htmlspecialchars($path . '?v='
 <head>
     <meta charset="utf-8">
     <link rel="canonical" href="<?= htmlspecialchars($canonical_url, ENT_QUOTES) ?>">
-    <meta http-equiv="Referrer-Policy" content="no-referrer, strict-origin-when-cross-origin">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
     <meta name="description" content="Robert Powell - Consultancy - Data Surveillance and Forensic analysis">
     <meta name="viewport" content="width=device-width, initial-scale=1">
 
-    <!-- Styles (ROP-348, 2026-11-06): site.css replaces Bootstrap + main.css, icons.css + two subset fonts replace Font Awesome's all.min.css -->
     <link rel="stylesheet" href="<?= $asset('/css/site.css') ?>">
     <link rel="stylesheet" href="<?= $asset('/css/icons.css') ?>">
-    <!-- Fav Icons -->
     <link rel="apple-touch-icon" href="foot.png">
     <link rel="icon" href="favicon.ico">
     
@@ -65,7 +60,6 @@ $asset = function (string $path): string { return htmlspecialchars($path . '?v='
 </head>
 
 <body class="pt-5" data-page="<?= htmlspecialchars($page_name, ENT_QUOTES) ?>">
-    <!-- Navigation Start -->
     <nav class="navbar navbar-expand-lg fixed-top bg-dark navbar-dark" id="mynavbar">
         <a class="navbar-brand" href="index.php">Robert Powell - Consultancy</a>
 
@@ -84,7 +78,7 @@ $asset = function (string $path): string { return htmlspecialchars($path . '?v='
                     <a class="nav-link" href="contact.php"><i class="fa-duotone fa-solid fa-envelope" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Contact</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link button" href="#colourToggle" id="colortoggle"><i class="fa-duotone fa-thin fa-moon" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i>/<i class="fa-duotone fa-solid fa-sun" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i></i>
+                    <a class="nav-link button" href="#colourToggle" id="colortoggle"><i class="fa-duotone fa-thin fa-moon" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i>/<i class="fa-duotone fa-solid fa-sun" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i>
                     </a>
                 </li>
                 <li class="nav-item">
@@ -97,7 +91,7 @@ $asset = function (string $path): string { return htmlspecialchars($path . '?v='
                     <a class="nav-link button" href="#reload" id="reload"><i class="fa-duotone fa-solid fa-check" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Reset Text</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link button" href="#mymodal" id="covid19"><i class="fa-duotone fa-solid fa-triangle-exclamation" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i></i> Update</a>
+                    <a class="nav-link button" href="#mymodal" id="covid19"><i class="fa-duotone fa-solid fa-triangle-exclamation" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Update</a>
                 </li>
 
             </ul>
@@ -105,7 +99,6 @@ $asset = function (string $path): string { return htmlspecialchars($path . '?v='
     </nav>
 
 
-    <!-- Main jumbotron -->
     <div class="jumbotron jumbotron-fluid" id="header">
         <div class="container">
             <br>
@@ -121,11 +114,10 @@ $asset = function (string $path): string { return htmlspecialchars($path . '?v='
             </h6>
             <div class="d-block d-lg-none"><br></div>
             <h3 class="text-center">
-                <p><i id="globe" class="fa-duotone fa-solid fa-globe" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Available Worlwide</p></h3>
-            </h3>
+                <p><i id="globe" class="fa-duotone fa-solid fa-globe" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Available Worldwide</p></h3>
             <h3 class="text-center">
-			<i id="contact" class="fa-duotone fa-solid fa-envelope" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i>
-              <a href="mailto:mail@robertpowell.net?subject=Message from robertpowell.net">mail@robertpowell.net</a>
+			<i id="contact-icon" class="fa-duotone fa-solid fa-envelope" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i>
+              <a href="contact.php">Contact form</a>
             </h3>
         </div>
     </div>

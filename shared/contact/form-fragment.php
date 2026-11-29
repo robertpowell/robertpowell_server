@@ -4,10 +4,8 @@
   .cf { background:var(--cf-card,#fff); border:1px solid var(--cf-line,#cbd5e1); border-radius:14px; padding:1.5rem; color:var(--cf-fg,#0f172a); font-size:1rem; line-height:1.5; text-align:left; }
   .cf label { display:block; font-size:.8rem; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--cf-muted,#64748b); margin:0 0 .35rem; }
   .cf .f { margin-bottom:1.1rem; position:relative; }
-  /* "encrypting" overlay drawn over a field while the lock is dragged; the real value is untouched */
   .cf .cipher { position:absolute; display:flex; align-items:center; pointer-events:none; overflow:hidden;
     white-space:pre; box-sizing:border-box; color:var(--cf-fg,#0f172a); font-variant-ligatures:none; }
-  /* scrambled glyphs: amber on a light ground, phosphor green on a dark one */
   .cf .cipher .on { color:var(--cf-cipher,#d97706); text-shadow:0 0 6px var(--cf-cipher-glow,rgba(217,119,6,.35)); }
   @media (prefers-color-scheme: dark) { .cf .cipher .on { color:var(--cf-cipher-dark,#33ff33); text-shadow:0 0 6px var(--cf-cipher-dark-glow,rgba(51,255,51,.45)); } }
   :root[data-theme="dark"] .cf .cipher .on { color:var(--cf-cipher-dark,#33ff33); text-shadow:0 0 6px var(--cf-cipher-dark-glow,rgba(51,255,51,.45)); }

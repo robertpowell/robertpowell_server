@@ -1,0 +1,67 @@
+#!/bin/bash
+#
+# Retention for visitor records and contact messages (2026-11-29).
+#
+# The privacy policies on the sites say this information is kept for up to
+# 7 YEARS. Until this script existed nothing enforced that: the visits
+# database held rows back to June 2020 with no end date.
+#
+# Deletes, once they are older than 7 years:
+#   - rows in visits.events (people) and visits.bots (crawlers), written by
+#     /var/www/html/track.php
+#   - lines in each site's contact-form store, submissions.jsonl, under
+#     /var/www/shared/contact/data/<site>/ or /var/www/<site>/data/
+#
+#   visits-retention          apply the policy
+#   visits-retention --dry    count what would go, change nothing
+#
+# Runs daily from /etc/cron.d/visits-retention. Each run only touches what
+# has crossed the line since the last one. Web server logs are separate:
+# logrotate keeps those for 3 years.
+# root reaches MySQL over the local socket, so no password is stored here.
+#
+set -euo pipefail
+MONTHS=84
+DRY=0; [[ "${1:-}" == "--dry" ]] && DRY=1
+say(){ echo "$(date -u '+%F %T') $*"; }
+
+for t in events bots; do
+    old="timestamp < NOW() - INTERVAL $MONTHS MONTH"
+    if (( DRY )); then
+        n=$(mysql -NB visits -e "SELECT COUNT(*) FROM \`$t\` WHERE $old")
+        say "DRY $t: $n row(s) would be deleted"
+    else
+        n=$(mysql -NB visits -e "DELETE FROM \`$t\` WHERE $old; SELECT ROW_COUNT();")
+        say "$t: deleted $n row(s) older than $MONTHS months"
+        (( n > 0 )) && logger -t visits-retention "$t: deleted $n row(s) older than $MONTHS months"
+    fi
+done
+
+for f in /var/www/shared/contact/data/*/submissions.jsonl /var/www/*/data/submissions.jsonl; do
+    [[ -f "$f" ]] || continue
+    python3 -I - "$f" "$MONTHS" "$DRY" <<'PY'
+import datetime, json, os, sys, tempfile
+path, months, dry = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "1"
+now = datetime.datetime.now(datetime.timezone.utc)
+cutoff = now.replace(year=now.year - months // 12)
+keep, drop = [], 0
+for line in open(path, encoding="utf-8"):
+    try:
+        ts = datetime.datetime.fromisoformat(json.loads(line)["ts"])
+        old = ts < cutoff
+    except Exception:
+        old = False            # a line that cannot be read is kept, never guessed at
+    if old: drop += 1
+    else: keep.append(line)
+site = next(p for p in reversed(path.split("/")) if "." in p and p != "submissions.jsonl")
+stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+if dry or not drop:
+    print(f"{stamp} {'DRY ' if dry else ''}contact {site}: {drop} message(s) {'would be' if dry else ''} deleted".replace("  ", " "))
+else:
+    st = os.stat(path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "w", encoding="utf-8") as fh: fh.writelines(keep)
+    os.chown(tmp, st.st_uid, st.st_gid); os.chmod(tmp, st.st_mode & 0o777); os.replace(tmp, path)
+    print(f"{stamp} contact {site}: deleted {drop} message(s) older than {months} months")
+PY
+done
