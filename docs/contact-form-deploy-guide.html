@@ -1,0 +1,1937 @@
+<title>Slide-to-Send Contact Form</title>
+<style>:root{color-scheme:light dark;--md-bg:#fff;--md-text:rgba(0,0,0,.8);--md-muted:rgba(0,0,0,.6);--md-fill:rgba(0,0,0,.04);--md-fill-strong:rgba(0,0,0,.06);--md-rule:rgba(0,0,0,.1);--md-rule-strong:rgba(0,0,0,.16);--md-link:hsl(210 100% 45%)}@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])){--md-bg:#0d0d0d;--md-text:rgba(255,255,255,.85);--md-muted:rgba(255,255,255,.6);--md-fill:rgba(255,255,255,.06);--md-fill-strong:rgba(255,255,255,.09);--md-rule:rgba(255,255,255,.14);--md-rule-strong:rgba(255,255,255,.22);--md-link:hsl(210 100% 72%)}}:root[data-theme="dark"]{color-scheme:dark;--md-bg:#0d0d0d;--md-text:rgba(255,255,255,.85);--md-muted:rgba(255,255,255,.6);--md-fill:rgba(255,255,255,.06);--md-fill-strong:rgba(255,255,255,.09);--md-rule:rgba(255,255,255,.14);--md-rule-strong:rgba(255,255,255,.22);--md-link:hsl(210 100% 72%)}:root[data-theme="light"]{color-scheme:light}@media print{:root,:root[data-theme="dark"]{color-scheme:light;--md-bg:#fff;--md-text:rgba(0,0,0,.8);--md-muted:rgba(0,0,0,.6);--md-fill:rgba(0,0,0,.04);--md-fill-strong:rgba(0,0,0,.06);--md-rule:rgba(0,0,0,.1);--md-rule-strong:rgba(0,0,0,.16);--md-link:hsl(210 100% 45%)}}body{background:var(--md-bg);color:var(--md-text);max-width:720px;margin:0 auto;padding:32px;display:flex;flex-direction:column;gap:10px;font:14px/1.55 -apple-system,BlinkMacSystemFont,'SF Pro','Segoe UI',sans-serif;overflow-wrap:break-word}body>:first-child{margin-top:0}h1,h2,h3,h4,h5,h6{margin:6px 0 0;line-height:1.25;font-weight:600;text-wrap:balance}h1{font-size:1.35em}h2{font-size:1.15em;color:var(--md-muted)}h3,h4,h5,h6{font-size:1em}p,ul,ol,blockquote,table,pre,hr{margin:0}strong{font-weight:600}a{color:var(--md-link);text-decoration:none}a:hover{text-decoration:underline}ul,ol{display:flex;flex-direction:column;gap:6px;padding-left:22px}ul{list-style:disc}ol{list-style:decimal}:is(li,td,th)>*+:is(p,ul,ol,blockquote){margin-top:6px}blockquote{display:flex;flex-direction:column;gap:10px;border-left:2px solid var(--md-rule);padding-left:10px;color:var(--md-muted)}:not(pre)>code{background:var(--md-fill);padding:1px 3px;border-radius:4px;font:.92em 'SF Mono',ui-monospace,Menlo,Consolas,monospace}a>code{background:none;color:inherit}pre{background:var(--md-fill);padding:10px 12px;border-radius:6px;overflow-x:auto;font:12px/1.5 'SF Mono',ui-monospace,Menlo,Consolas,monospace;margin-block:4px}pre code{background:none;padding:0;font:inherit}table{width:100%;border-collapse:separate;border-spacing:2px;font:inherit}th,td{padding:6px 8px;border-radius:3px;text-align:left;vertical-align:top}th{background:var(--md-fill-strong);font-weight:600}td{background:var(--md-fill)}:is(th,td) :not(pre)>code{background:transparent}hr{border:0;border-top:1px solid var(--md-rule-strong);margin-block:10px}img{max-width:100%;height:auto;border-radius:4px}</style>
+<h1>Slide-to-Send Contact Form</h1>
+<p>A self-hosted contact form for static and PHP sites on an Apache + PHP-FPM box. No third-party CAPTCHA, no JavaScript framework, no database. One shared library serves any number of sites, each sending from its own domain to its own recipient. Built and deployed on robertpowell.net&#39;s server on 4 September 2026 for five sites; this document is enough to deploy it on another server. Version 2 (4 Sep, evening): encrypt-on-drag effect, telemetry strips that render in Fastmail, front-page return after sending, owner allow-list. Version 3 (5 Sep): a QR code under every form that opens the visitor&#39;s mail app with a one-visit email address that is never issued twice, revealed by a second slide and fetched by script so it never appears in the page source, with a reveal notification carrying the visitor&#39;s details and a failure alert. Version 4 (2 Nov): every field is plain text only; angle brackets are stripped as typed and refused by the server, invisible format characters are removed. Version 5 (3 Nov): visitor location is looked up on the box from MaxMind GeoLite2 City + ASN and Apple&#39;s Private Relay ranges (<code>geo-local.php</code>, the method ropo.uk uses); nothing about the visitor is sent to ip-api.com or any other third party, and the mobile chip is gone. Version 6 (29 Nov): the privacy text was checked against what the box really keeps and rewritten to match, a retention job now deletes contact messages and address-reveal records after 7 years, and the appendix sources were refreshed from the live files (section 13).</p>
+<h2>1. What it does</h2>
+<ul>
+<li>A form with name, email, subject and message, all set in a monospace face. There is no submit button: the visitor drags a padlock across a track (&quot;slide to send&quot;). Keyboard users focus the lock and hold Space for a second.</li>
+<li><strong>Encrypt on the fly</strong>: as the lock moves right, the text in all four fields is visibly replaced, left to right in step with the knob, by random glyphs. Each character is given one random glyph when the drag starts and keeps it, so the effect is still whenever the hand is still. Scrambled glyphs are amber on a light background and phosphor green on a dark one. Release early and the text unscrambles as the knob springs back. The message box scrolls to the top as the drag starts. This is an overlay drawn over each field; the real values are never modified.</li>
+<li>After a successful send the thank-you shows for 5 seconds, then the page returns to the front page with a history replace so Back doesn&#39;t land on the spent form.</li>
+<li>The recipient address never appears in HTML. It lives in one PHP file outside every web root.</li>
+<li>Each message is emailed from <code>server@&lt;site domain&gt;</code> (so the mail client shows the right sender icon) with <code>Reply-To</code> set to the visitor, DKIM-signed by the local Postfix/OpenDKIM for that domain.</li>
+<li>The email body has the message plus a &quot;Sender details&quot; panel: IP, location (from the GeoLite2 files on the box) with flag and map link, ISP/AS, hosting/proxy chips, timezone, browser/OS/device, language, raw user agent, referrer.</li>
+<li>A &quot;Slide telemetry&quot; panel records what the human check saw: sampled drag path, duration, reversals, timing spread, 24-cell speed and position strips, and a hedged one-line reading. Evidence only; it never rejects.</li>
+<li>Every accepted message is also appended to a per-site <code>submissions.jsonl</code>, which a daily report can count.</li>
+<li><strong>One-visit QR address</strong>: under the form sits a second, smaller slider, &quot;Slide to reveal&quot;. Dragging it across (or holding Space) reveals a QR code and a tappable link, both holding <code>mailto:word-word-word@&lt;mail domain&gt;</code>: three animal names picked with a CSPRNG for this page load. Scanning it opens the phone&#39;s mail app with the address filled in. The address is not in the HTML and is not fetched on load; the page script asks for it only after a real drag, with the page&#39;s own token and the drag&#39;s timing, so scrapers and scripts that merely load the page get nothing and mint nothing. Because a message written in the visitor&#39;s own mail client carries none of the sender details the form captures, every first reveal emails the owner a notification with the address, the sender-details panel and the slide telemetry; an arriving message is matched to it by the address. No address is ever issued twice, and a failure to mint one emails the site owner. The wording is &quot;This email address is unique to you&quot; and says nothing about where the mail goes. Needs a catch-all on the mail domain (section 12).</li>
+<li>A vendor-free privacy policy page, one text for every site, says what is kept and for how long: web server log data up to 3 years, contact messages and address-reveal records up to 7 years, the mailbox copy until it is deleted, and backups for up to 6 months after a record is deleted. Section 13 lists what enforces each period.</li>
+</ul>
+<h2>2. Anti-spam layers, in the order they run</h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Check</th>
+<th>Detail</th>
+<th>Response</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>Slide telemetry</td>
+<td><code>slide_ms</code> 120–30000 ms and <code>slide_moves</code> ≥ 6 pointer events</td>
+<td>403</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Honeypot</td>
+<td>hidden field <code>company</code> must be empty</td>
+<td>403</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Token</td>
+<td>HMAC-SHA256 over `timestamp</td>
+<td>nonce` with a per-site secret; must be 4 s – 1 h old; single use. Verified here, <strong>burned only after validation passes</strong>, so a fixable validation error does not need a reload</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Rate limit (pre-check)</td>
+<td>3 per hour and 6 per day per IP, 40 per day per site. IPs stored as salted SHA-256 hashes. Addresses in <code>ALLOW_IPS</code> (the owner) skip this step only</td>
+<td>429</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Validation</td>
+<td>name ≥ 2 chars; email RFC 5322 via <code>filter_var</code> <strong>and</strong> domain has MX/A/AAAA; subject ≥ 2; message ≥ 10; <strong>plain text only</strong>: control and invisible format characters stripped, line breaks refused in header fields, and any field containing <code>&lt;</code> or <code>&gt;</code> refused (the script removes them as they are typed, so a submission still carrying them did not come through the form)</td>
+<td>422 with per-field messages</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Rate limit (record)</td>
+<td>the send is counted</td>
+<td>429</td>
+</tr>
+<tr>
+<td>6</td>
+<td>fail2ban</td>
+<td>8 × (403 or 429) on <code>POST /contact.php</code> within 1 h → 1-day ban</td>
+<td>firewall</td>
+</tr>
+</tbody></table>
+<p>All checks are server-side. The client JS only makes the drag possible, draws the cipher overlay, and posts the form via <code>fetch</code>.</p>
+<h2>3. Files and layout</h2>
+<pre><code>/var/www/shared/contact/            root:www-data 750
+  contact-lib.php                   all logic + SITES config (recipients live ONLY here)   640
+  page-helpers.php                  contact_entry(site) / render_fragment()                640
+  form-fragment.php                 slider + cipher-overlay CSS, monospace fields, &lt;form&gt;  640
+  page-standalone.php               page shell driven by a $theme array                     640
+  privacy-content.php               policy text, one source for every site                  640
+  contact.js                        slider, cipher overlay, telemetry, fetch, QR fetch; COPIED into each docroot
+  qr-mailto.php                     one-visit mailto QR: minting, token-bound JSON endpoint, SVG, log, alert  640
+  geo-local.php                     local GeoLite2 lookup in ip-api&#39;s field shape (country/city/zip/lat/lon/isp/as, proxy, hosting)  640
+  geo-local-test.php                CLI check: sudo -u www-data php geo-local-test.php &lt;ip&gt;...                640
+  maxmind-db/                       vendored MaxMind-DB-Reader-php (Reader.php, Reader/)                  750/640
+  data/&lt;site&gt;/                      www-data 700: secret, ratelimit.json, nonces/, submissions.jsonl,
+                                    qr-issued.txt (every address ever handed out), qr-tokens/ (token &rarr; address),
+                                    qr-addresses.jsonl, qr-alert.sent
+
+/var/www/shared/qr/                 root:www-data 750: composer.json + vendor/ (chillerlan/php-qrcode ^5)
+
+&lt;docroot&gt;/contact.php               ~12 lines: boot, handle POST, answer QR fetch, render form + QR card
+&lt;docroot&gt;/privacy.php               ~10 lines: render policy
+&lt;docroot&gt;/theme.inc.php             colours, fonts, logo, footer links for this site
+&lt;docroot&gt;/contact.js                copy of the shared file
+</code></pre>
+<p>Requests flow: <code>GET /contact.php</code> → <code>contact_entry()</code> issues a token and renders the page. <code>POST /contact.php</code> → <code>Contact\handle($_POST)</code> runs the checks, builds the email, calls <code>mail()</code> with <code>-f server@&lt;site&gt;</code>, appends to <code>submissions.jsonl</code>, returns JSON. On <code>ok</code>, the JS shows the thank-you, then <code>location.replace(&#39;/&#39;)</code> after 5 s. <code>POST /contact.php</code> with <code>qr=1</code>, <code>token</code>, <code>slide_ms</code>, <code>slide_moves</code>, <code>slide_path</code> → <code>contact_entry()</code> lets it through, <code>hc_qr_serve_if_requested()</code> checks the token and the slide, mints, logs, emails the reveal notification, answers <code>{ok, address, svg}</code> and exits; the script fires it when the reveal slider completes and draws the card.</p>
+<h2>4. Prerequisites</h2>
+<ul>
+<li>Apache 2.4 with <code>mod_headers</code>, <code>mod_rewrite</code>, <code>mod_proxy_fcgi</code>; PHP-FPM 8.x with <strong>mbstring</strong> (<code>apt install php8.x-mbstring</code>; the deploy stalled once on a <code>needrestart</code> dialog after this install — kill the <code>whiptail</code> process if apt hangs).</li>
+<li>Postfix accepting local submissions from <code>www-data</code> with <code>-f</code> sender override; OpenDKIM signing table covering every sending domain; SPF for the box IP on every domain; DMARC in place. Sending domains must be permitted in any <code>check_sender_access</code> map.</li>
+<li>fail2ban.</li>
+<li>Location data on the box: a free MaxMind GeoLite2 licence key in <code>/etc/geoip-update.env</code> (<code>MAXMIND_LICENSE_KEY=...</code>, root 600), the weekly <code>site-report-geodata</code> script (appendix of the daily-report guide) to fetch GeoLite2-City, GeoLite2-ASN and Apple&#39;s Private Relay list into <code>/var/lib/site-visitor-report/geo</code> (root 755, files 644 so PHP can read them), and the vendored <code>maxmind-db/</code> reader. Optional; without the files the email says &quot;lookup unavailable&quot;.</li>
+<li>PHP <code>checkdnsrr()</code> needs working DNS resolution.</li>
+<li>For the QR card: Composer, and <code>chillerlan/php-qrcode ^5</code> installed in its own directory (<code>cd /var/www/shared/qr &amp;&amp; composer require chillerlan/php-qrcode:^5</code>). Pure PHP, needs only mbstring; no GD or Imagick. Every mail domain that issues QR addresses must accept <strong>any</strong> local part (a catch-all mailbox); check with a plain <code>RCPT TO</code> before enabling it (section 12).</li>
+<li>Each site should serve a real <code>/favicon.ico</code>: browsers request it regardless of <code>&lt;link rel=&quot;icon&quot;&gt;</code>, and a 404-counting fail2ban jail will otherwise ban a legitimate visitor (this happened to the owner). Also exclude favicon/robots/apple-touch-icon/.well-known 404s from any such jail.</li>
+</ul>
+<h2>5. Deploy steps</h2>
+<ol>
+<li>Create <code>/var/www/shared/contact</code> and copy the seven shared files from the appendix plus the <code>maxmind-db/</code> reader. <code>chown root:www-data</code>, <code>chmod 750</code> dir, <code>640</code> files.</li>
+<li>For each site add an entry to <code>SITES</code> in <code>contact-lib.php</code>: <code>name</code>, <code>url</code>, <code>recipient</code>, <code>sender</code> (<code>server@&lt;domain&gt;</code>), <code>data</code>, <code>logo</code> (https URL or empty → accent-coloured initial), <code>accent</code>. Put the owner&#39;s address in <code>ALLOW_IPS</code>.</li>
+<li>Create the data dir: <code>mkdir -p data/&lt;site&gt;/nonces; head -c 32 /dev/urandom | base64 &gt; data/&lt;site&gt;/secret; chown -R www-data:www-data data; chmod -R u=rwX,go= data</code>.</li>
+<li>In the site&#39;s docroot create <code>contact.php</code>, <code>privacy.php</code>, <code>theme.inc.php</code> (examples in the appendix) and copy <code>contact.js</code>.</li>
+<li>Apache for that site must:<ul>
+<li>allow <code>POST</code> to <code>contact.php</code> (if a <code>&lt;LimitExcept GET HEAD&gt;</code> denies it, add a <code>&lt;Files &quot;contact.php&quot;&gt;</code> block that grants POST);</li>
+<li>send a CSP that includes <code>script-src &#39;self&#39;; connect-src &#39;self&#39;; form-action &#39;self&#39;</code> (and <code>img-src &#39;self&#39; data:</code>), whether set in <code>.htaccess</code>, the vhost, or a PHP header;</li>
+<li>for a site proxied to an app server, exclude the three paths before the catch-all: <code>ProxyPass /contact.php !</code>, <code>ProxyPass /contact.js !</code>, <code>ProxyPass /privacy.php !</code> — Apache then serves them from <code>DocumentRoot</code>;</li>
+<li>hand <code>.php</code> to PHP-FPM (the global <code>php8.x-fpm.conf</code> <code>FilesMatch</code> does this for any directory Apache serves).</li>
+</ul>
+</li>
+<li>Add &quot;Contact&quot; and &quot;Privacy&quot; links to the site&#39;s navigation or footer. Keep an existing privacy page if the site already has one.</li>
+<li>QR card: confirm the site&#39;s mail domain has a catch-all, install the QR library once (section 4), copy <code>qr-mailto.php</code> into the shared directory, and in <code>contact.php</code> require it after <code>contact_entry()</code>, call <code>hc_qr_serve_if_requested()</code> before any output, and append <code>hc_qr_card()</code> to the form HTML (examples in the appendix). The address domain is taken from the site&#39;s <code>sender</code>, so a site whose web host differs from its mail domain (the blog at new.robertpowell.com issues robertpowell.com addresses) needs nothing extra. The CSP must already allow <code>connect-src &#39;self&#39;</code>, which the form needs anyway.</li>
+<li>Add the fail2ban filter and jail (section 8), reload fail2ban.</li>
+<li>If a daily report should count messages, point it at <code>data/&lt;site&gt;/submissions.jsonl</code> (section 9).</li>
+<li>Test (section 10).</li>
+</ol>
+<h2>6. Tunables (top of contact-lib.php)</h2>
+<pre><code>LIMITS          ip_hour 3, ip_day 6, all_day 40
+ALLOW_IPS       owner addresses that skip the rate limiter
+TOKEN_MIN_AGE   4 s        TOKEN_MAX_AGE 3600 s
+SLIDE_MIN_MS    120        SLIDE_MAX_MS 30000       SLIDE_MIN_MOVES 6
+MAX_LEN         name 120, email 254, subject 160, message 5000
+</code></pre>
+<p>In <code>form-fragment.php</code>: <code>--cf-cipher</code> / <code>--cf-cipher-dark</code> override the amber and green; in <code>contact.js</code>: <code>CIPHER_FIELDS</code>, <code>GLYPHS</code>, the 5000 ms redirect delay.</p>
+<h2>7. The email</h2>
+<ul>
+<li>Headers: <code>From: &lt;site name&gt; &lt;server@site&gt;</code>, <code>Reply-To: &lt;visitor&gt;</code>, <code>Date</code>, <code>X-Contact-Form-IP</code>, <code>multipart/alternative</code> (text + HTML, quoted-printable). Subject <code>[&lt;site name&gt; contact] &lt;subject&gt;</code>.</li>
+<li>Envelope sender is passed to sendmail with <code>-f</code>, so bounces go to <code>server@&lt;site&gt;</code> and SPF/DKIM/DMARC align on the site&#39;s own domain.</li>
+<li>HTML: header with logo or initial tile, message card with accent left border, &quot;Sender details&quot; table, &quot;Slide telemetry&quot; table with a stats grid and two 24-cell strips.</li>
+<li><strong>Rendering rule (learned the hard way)</strong>: the recipient reads mail in Fastmail, whose sanitiser drops empty <code>&lt;div&gt;</code>s and ignores <code>opacity</code>. Graphics must be coloured <code>&lt;td&gt;</code>s with <code>bgcolor</code> + inline background, a pre-blended colour computed on the server, and <code>&amp;nbsp;</code> inside. The strips do this; the first version (empty divs with opacity) rendered as nothing.</li>
+</ul>
+<h2>8. fail2ban</h2>
+<p><code>/etc/fail2ban/filter.d/hc-contact.conf</code></p>
+<pre><code>[Definition]
+failregex = ^(?:\S+:\d+ )?&lt;HOST&gt; - - \[.*\] &quot;POST /contact\.php[^&quot;]*&quot; (?:403|429) .*$
+ignoreregex =
+</code></pre>
+<p><code>/etc/fail2ban/jail.local</code></p>
+<pre><code>[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1 &lt;owner address&gt;
+
+[hc-contact]
+enabled  = true
+backend  = auto
+filter   = hc-contact
+port     = http,https
+logpath  = /var/log/apache2/&lt;site1&gt;-access.log
+           /var/log/apache2/&lt;site2&gt;-access.log
+findtime = 1h
+maxretry = 8
+bantime  = 1d
+</code></pre>
+<p>The regex tolerates both <code>combined</code> and <code>vhost_combined</code> (leading <code>host:port </code>) log formats. List each vhost&#39;s own log once; do not also list a global <code>access.log</code> that duplicates the same lines. Put the owner&#39;s address in <code>ignoreip</code> under <code>[DEFAULT]</code> so no jail can ever ban them.</p>
+<h2>9. Daily report hook</h2>
+<p><code>submissions.jsonl</code> has one JSON object per accepted message: <code>ts</code> (ISO 8601 with offset), <code>ip</code>, <code>name</code>, <code>email</code>, <code>subject</code>, <code>message</code>, <code>ua</code>, <code>geo</code> (city/region/country/zip/lat/lon/isp/as), <code>slide</code> (telemetry metrics + raw path), <code>mailed</code>. The daily visitor report on the origin box counts entries with <code>ts</code> in the last 24 h and shows a &quot;Contacts sent&quot; stat box; the reader must run as root or www-data because the data dir is mode 700.</p>
+<h2>10. Testing</h2>
+<p>From the box itself, pin the hostname to loopback so TLS and vhost selection work without leaving the machine:</p>
+<pre><code>H=https://&lt;site&gt;; R=&quot;--resolve &lt;site&gt;:443:127.0.0.1&quot;
+curl -s $R -o /dev/null -w &#39;%{http_code}\n&#39; $H/contact.php              # 200
+curl -s $R -o /dev/null -w &#39;%{http_code}\n&#39; -X POST -d x=1 $H/index.html # 403 if POST is denied elsewhere
+curl -s $R -X POST -d &#39;name=a&#39; $H/contact.php                            # 403 slide check
+curl -s $R -X POST -d &#39;slide_ms=800&amp;slide_moves=20&amp;company=x&#39; $H/contact.php   # 403 honeypot
+TOK=$(curl -s $R $H/contact.php | grep -o &#39;name=&quot;token&quot; value=&quot;[^&quot;]*&quot;&#39; | cut -d&#39;&quot;&#39; -f4)
+curl -s $R -X POST -d &quot;slide_ms=800&amp;slide_moves=20&amp;token=$TOK&amp;name=T&amp;email=bad&amp;subject=&amp;message=short&quot; $H/contact.php  # 403 too fast (&lt;4 s)
+sleep 4
+curl -s $R -X POST -d &quot;slide_ms=800&amp;slide_moves=20&amp;token=$TOK&amp;name=T&amp;email=bad&amp;subject=&amp;message=short&quot; $H/contact.php  # 422 field errors
+curl -s $R -X POST --data-urlencode &#39;name=Test Person&#39; --data-urlencode &#39;email=you@example.com&#39; \
+  --data-urlencode &#39;subject=Test&#39; --data-urlencode &#39;message=Hello, this is a test message.&#39; \
+  -d &quot;slide_ms=1240&amp;slide_moves=37&amp;token=$TOK&quot; $H/contact.php            # 200 {&quot;ok&quot;:true}
+</code></pre>
+<p>Then check <code>/var/log/mail.log</code> for <code>from=&lt;server@site&gt;</code>, the OpenDKIM <code>d=</code> line, and <code>status=sent</code>. A site with a geo-IP block will reject 127.0.0.1 as a private address; test it via the box&#39;s public IPv6 or a whitelisted address instead.</p>
+<p>A submission with synthetic telemetry (a jittery path reads as a hand; a perfectly linear one is flagged):</p>
+<pre><code>PATHJSON=$(python3 -c &quot;import json,random; random.seed(3); t=0; x=0; p=[[0,0]]
+for i in range(52): t+=random.randint(8,34); x=max(0,x+random.randint(-3,12)); p.append([t,x])
+p.append([t+15,296]); print(json.dumps({&#39;input&#39;:&#39;mouse&#39;,&#39;travel&#39;:296,&#39;w&#39;:352,&#39;dpr&#39;:2,&#39;touch&#39;:0,&#39;path&#39;:p}))&quot;)
+curl -s $R -X POST ... --data-urlencode &quot;slide_path=$PATHJSON&quot; -d &quot;slide_ms=1130&amp;slide_moves=53&amp;token=$TOK&quot; $H/contact.php
+</code></pre>
+<p>Rate limiter in isolation:</p>
+<pre><code>sudo -u www-data php -r &#39;require &quot;/var/www/shared/contact/contact-lib.php&quot;; Contact\boot(&quot;&lt;site&gt;&quot;);
+for($i=1;$i&lt;=5;$i++){ echo $i, &quot;: &quot;, Contact\ratelimit(&quot;203.0.113.9&quot;, true) ?? &quot;ok&quot;, &quot;\n&quot;; }&#39;
+</code></pre>
+<p>The cipher overlay and the redirect can only be seen in a browser: type into the fields, drag the lock partway, release, then drag fully.</p>
+<p>QR card. The page source must contain no address; the JSON endpoint must refuse a request with no slide or a too-quick one (403), give one address per token, the same one again for the same token, 403 for a bad token; the SVG must decode to the same <code>mailto:</code>. <code>zbar-tools</code> and <code>librsvg2-bin</code> do the decoding:</p>
+<pre><code>curl -s $R $H/contact.php -o page.html
+grep -cE &#39;[a-z]+-[a-z]+-[a-z]+@&#39; page.html                                   # 0
+TOK=$(grep -o &#39;name=&quot;token&quot; value=&quot;[^&quot;]*&quot;&#39; page.html | cut -d&#39;&quot;&#39; -f4)
+curl -s $R -o /dev/null -w &#39;%{http_code}\n&#39; -X POST -d &quot;qr=1&amp;token=$TOK&quot; $H/contact.php                       # 403 no slide
+curl -s $R -o /dev/null -w &#39;%{http_code}\n&#39; -X POST -d &quot;qr=1&amp;token=$TOK&amp;slide_ms=50&amp;slide_moves=2&quot; $H/contact.php  # 403 too quick
+PATHJSON=$(python3 -c &quot;import json,random; random.seed(7); t=0; x=0; p=[[0,0]]
+for i in range(48): t+=random.randint(9,36); x=max(0,x+random.randint(-3,10)); p.append([t,x])
+p.append([t+18,258]); print(json.dumps({&#39;input&#39;:&#39;touch&#39;,&#39;travel&#39;:258,&#39;w&#39;:304,&#39;dpr&#39;:3,&#39;touch&#39;:1,&#39;path&#39;:p}))&quot;)
+curl -s $R -X POST -d &quot;qr=1&amp;token=$TOK&amp;slide_ms=1180&amp;slide_moves=49&quot; --data-urlencode &quot;slide_path=$PATHJSON&quot; $H/contact.php -o qr.json
+python3 -c &quot;import json;print(json.load(open(&#39;qr.json&#39;))[&#39;address&#39;])&quot;                       # minted; owner gets the reveal notification
+curl -s $R -X POST -d &quot;qr=1&amp;token=$TOK&amp;slide_ms=1180&amp;slide_moves=49&quot; $H/contact.php | python3 -c &quot;import json,sys;print(json.load(sys.stdin)[&#39;address&#39;])&quot;   # same address, no second notification
+grep &#39;to=&lt;&#39; /var/log/mail.log | tail -1                                           # status=sent
+curl -s $R -o /dev/null -w &#39;%{http_code}\n&#39; &quot;$H/contact.php?qr=1&amp;token=1.abc.def&quot;                                 # 403
+python3 - &lt;&lt;&#39;PY&#39;
+import json; j=json.load(open(&#39;qr.json&#39;))
+svg=j[&#39;svg&#39;].replace(&#39;&lt;svg &#39;,&#39;&lt;svg width=&quot;370&quot; height=&quot;370&quot; &#39;,1).replace(&#39;&lt;path&#39;,&#39;&lt;path fill=&quot;#000&quot;&#39;)
+open(&#39;qr.svg&#39;,&#39;w&#39;).write(&#39;&lt;?xml version=&quot;1.0&quot;?&gt;&#39;+svg)
+PY
+rsvg-convert -b white qr.svg -o qr.png &amp;&amp; zbarimg -q qr.png      # QR-Code:mailto:...
+sudo -u www-data tail -3 /var/www/shared/contact/data/&lt;site&gt;/qr-issued.txt
+</code></pre>
+<p>Failure path: copy <code>qr-mailto.php</code> to a scratch file, shrink <code>HC_QR_WORDS</code> to three words and point <code>hc_qr_issued_file()</code> and the alert marker at scratch paths, then call <code>hc_qr_address()</code> six times. The seventh must throw &quot;address space exhausted&quot;; through the endpoint that becomes a 503 with the card hidden, and exactly one alert must appear in <code>/var/log/mail.log</code> per hour.</p>
+<h2>11. Gotchas seen during the first deployment</h2>
+<ul>
+<li><code>declare(strict_types=1)</code> + closures typed <code>string</code>: pass ints and you get a fatal after the checks but before <code>mail()</code>. Casts are in place now; keep them if editing the email builder.</li>
+<li>A stray non-ASCII byte in an old <code>.htaccess</code> <code>ExpiresByType</code> line took a whole site to HTTP 500 the moment the file was touched. <code>apache2ctl configtest</code> does not cover <code>.htaccess</code>; watch the error log after editing one.</li>
+<li>The token is issued on GET; a test that fetches the page and POSTs immediately gets &quot;That was very quick&quot;. Wait ≥ 4 s.</li>
+<li>PHP-FPM opcache revalidates every 2 s by default; if edits seem ignored, <code>systemctl reload php8.x-fpm</code>.</li>
+<li><code>mail()</code> runs sendmail as <code>www-data</code>; any <code>sender_canonical</code> rewriting of <code>www-data@host</code> does not apply because <code>-f</code> sets the envelope explicitly.</li>
+<li>The cipher overlay is a flex container in v1; every scrambled character became a flex item and the message box &quot;scrolled off to the right&quot;. The rendered text is now wrapped in one inner span and the textarea overlay is <code>display:block; white-space:pre-wrap</code>. The fields are monospace so the overlay wraps at exactly the same points as the textarea.</li>
+<li>Empty <code>&lt;div&gt;</code> + <code>opacity</code> graphics vanish in Fastmail; see section 7.</li>
+<li>A visitor&#39;s browser requesting a missing <code>/favicon.ico</code> three times tripped a 3-strikes 404 jail and banned the owner. Ship a favicon.ico and whitelist the owner.</li>
+<li>Do not send forged or misaligned test mail from the box; test with real sender domains only.</li>
+<li>The QR is drawn black on a white tile whatever the page theme. An inverted (light-on-dark) code scans on some phones and not others.</li>
+<li>The first cut put the address and the <code>mailto:</code> link straight into the HTML. That hands every scraper a working address and burns one per bot fetch. The second cut fetched it by script on page load, which still minted one for every script-running crawler. The slide-to-reveal design replaced both the same day.</li>
+<li>Browsers cache <code>contact.js</code> for as long as the site&#39;s <code>Expires</code> rules say (two days on one site). After the QR script was added the owner&#39;s phone kept running the old copy and the card never filled in. Every page now links <code>/contact.js?v=&lt;file mtime&gt;</code>; keep that when copying the examples.</li>
+<li>The reveal is a POST so the sampled drag path fits (a GET would put ~4 KB in the query string). <code>contact_entry()</code> must let a POST carrying <code>qr</code> fall through instead of treating it as a form submission; forget that and every reveal answers 403 &quot;Please slide the lock all the way across&quot;.</li>
+<li>The QR fetch must not use the form&#39;s <code>token_check()</code>: it enforces a 4-second minimum age and single use, and the fetch happens the instant the page loads. The endpoint verifies the HMAC and the 1-hour maximum age only, and keys the address on the token&#39;s nonce.</li>
+<li>PHP heredocs cannot call a closure inline (<code>{$e($x)}</code>); build the escaped strings first.</li>
+<li>The Composer install for the QR library lives in its own directory, not the site&#39;s existing <code>composer.json</code>, so updating one never touches the other.</li>
+</ul>
+<h2>12. One-visit QR email address</h2>
+<p>Every contact page load ends up with an address such as <code>stork-vole-koala@highlyconfidential.co.uk</code>, a QR of <code>mailto:</code> plus that address, and a tappable link, under the text &quot;This email address is unique to you. Scan the code, or tap it, and your mail app opens with it filled in. Reload the page and you get a different one.&quot; Nothing on the page says where the mail is delivered.</p>
+<ul>
+<li><strong>Slide to reveal.</strong> The HTML holds an empty card: a striped placeholder tile, the text, and a small slider in the same idiom as slide-to-send (a QR-shaped knob, &quot;Slide to reveal&quot;, keyboard hold on Space). Nothing is fetched on load. When the drag completes, <code>contact.js</code> POSTs <code>qr=1</code>, the form&#39;s token, <code>slide_ms</code>, <code>slide_moves</code> and a sampled <code>slide_path</code> (the same telemetry the form sends) to <code>/contact.php</code> and draws the answer in with a short fade; the slider disappears and the address link and &quot;reload for another&quot; line appear. The server applies the form&#39;s own <code>slide_check()</code> to the request (120 ms to 30 s, at least 6 moves), so a scraper that reads HTML sees no address, a script that only loads the page mints nothing, and a script that calls the endpoint without a plausible drag gets 403. Without JavaScript a <code>&lt;noscript&gt;</code> line says so; if the fetch fails the knob springs back with &quot;Try sliding again&quot; and the form is unaffected.</li>
+<li><strong>Token-bound.</strong> The endpoint verifies the token&#39;s HMAC and that it is under an hour old, then keys the address on the token&#39;s nonce in <code>data/&lt;site&gt;/qr-tokens/</code>: the first call mints, later calls with the same token return the same address. So one page load is one address, and a bot cannot draw addresses faster than it can load pages. A bad token gets 403. The form&#39;s own single-use check is not consulted, so the fetch does not spend the token.</li>
+<li><strong>Minting.</strong> Three distinct words from a 136-word animal list, chosen with <code>random_int</code>. That is 2,460,240 ordered triples; at a few dozen page loads a day the supply lasts centuries.</li>
+<li><strong>Never reissued.</strong> Every address handed out is appended to <code>data/&lt;site&gt;/qr-issued.txt</code> under an exclusive <code>flock</code>, and a candidate already in that file is discarded. Because an address that was used to send mail was necessarily issued, this guarantees that no address a person has used can ever come round again, without the box needing to see inbound mail. The lock covers read, pick and append, so two simultaneous loads cannot collide.</li>
+<li><strong>Delivery.</strong> The box does not receive mail. The addresses work only because the mail provider has a catch-all on the domain (Fastmail here, every local part accepted: verified with <code>RCPT TO</code> on all five domains on 5 September 2026). If the catch-all is switched off, QR mail bounces. The address domain is whatever follows the <code>@</code> in the site&#39;s configured <code>sender</code>.</li>
+<li><strong>Rendering.</strong> <code>chillerlan/php-qrcode</code>, error-correction level M, two-module quiet zone, dark modules only, inline SVG with no XML header and no fill attributes so CSS colours it. The tile is always white with black modules. The CSP is untouched: the inline <code>&lt;style&gt;</code> is covered by <code>style-src &#39;unsafe-inline&#39;</code> that the page shell already needs, and the fetch by <code>connect-src &#39;self&#39;</code> that the form already needs.</li>
+<li><strong>Card colours</strong> come from the form&#39;s <code>--cf-*</code> variables first, then the standalone shell&#39;s <code>--card</code>, <code>--line</code>, <code>--muted</code>, <code>--fg</code>, <code>--field</code>. On a Bootstrap page that sets <code>--cf-*</code> on a wrapper div, put <code>hc_qr_card()</code> inside that wrapper.</li>
+<li><strong>Reveal notification.</strong> The form&#39;s emails carry IP, location, network, browser and slide telemetry, but a message sent to a QR address is written in the visitor&#39;s own client and carries none of that. So the first reveal of each address emails the site&#39;s recipient from its sender, subject <code>[&lt;site&gt; QR] &lt;address&gt;</code>, with the same layout as a form message: header, an address card, the &quot;Sender details&quot; panel and the &quot;Slide telemetry&quot; panel with its strips (all <code>&lt;td&gt;</code>-based so Fastmail renders them). An <code>X-QR-Address</code> header carries the address too. When a message later arrives at that address, search the mailbox for the address and the notification is the visitor&#39;s profile. Notifications are capped at 5 per IP per hour; beyond that the address is still minted and logged, just not mailed. A repeat request with the same token returns the same address and sends nothing.</li>
+<li><strong>Log.</strong> Each minted address is also written to <code>data/&lt;site&gt;/qr-addresses.jsonl</code> with <code>ts, address, ip, ua, lang, ref, geo, slide, notified</code>, so the same profile is on disk even when the notification was capped, and a harvested address can be traced to the client that harvested it.</li>
+<li><strong>Failure.</strong> If minting throws (file unwritable, or the space is exhausted after 1000 draws), the endpoint answers 503, the knob springs back with &quot;Try sliding again&quot;, the form is unaffected, the error goes to the PHP error log, and an email goes to the site&#39;s <code>recipient</code> from its <code>sender</code> with the subject <code>[&lt;domain&gt;] Contact page QR address FAILED</code>, giving the time, the error, the number of addresses issued and the page URL. The alert is throttled to one per hour by the mtime of <code>data/&lt;site&gt;/qr-alert.sent</code>.</li>
+<li><strong>Not done.</strong> The box cannot tell which issued addresses actually received mail. That would need a Fastmail JMAP token and a small poller reading the <code>To:</code> of arriving messages; it is not needed for the never-reissue rule.</li>
+</ul>
+<h2>13. Privacy text and retention</h2>
+<p>The policy text in <code>privacy-content.php</code> was rewritten on 29 November 2026 after comparing it with what the box stores. The rule is that the text states only what the box really does, so each period in it is tied to something that enforces it. Deploying on another box means checking every row below and changing the text where that box differs.</p>
+<table>
+<thead><tr><th>What the text says</th><th>Where it is kept</th><th>What enforces the period</th></tr></thead>
+<tbody>
+<tr><td>Web server log data, up to 3 years</td><td><code>/var/log/apache2/*.log</code> (access, error and the ModSecurity audit log)</td><td>logrotate: <code>daily</code>, <code>rotate 1096</code></td></tr>
+<tr><td>Refused or failed requests logged in full, up to 3 years</td><td><code>modsec_audit.log</code>, which includes the request body, so anything typed into the form</td><td>the same logrotate rule</td></tr>
+<tr><td>Blocks last one hour to one year; the record of blocks up to 3 years</td><td>fail2ban jails; <code>/var/log/fail2ban.log</code></td><td><code>bantime</code> per jail; logrotate <code>weekly</code>, <code>rotate 157</code></td></tr>
+<tr><td>Contact messages, up to 7 years</td><td><code>data/&lt;site&gt;/submissions.jsonl</code></td><td><code>visits-retention</code>, daily</td></tr>
+<tr><td>Address-reveal records, up to 7 years</td><td><code>data/&lt;site&gt;/qr-addresses.jsonl</code></td><td><code>visits-retention</code>, daily</td></tr>
+<tr><td>The mailbox copy is kept until it is deleted</td><td>the recipient mailbox at the mail provider</td><td>nothing on the box; deleted by hand</td></tr>
+<tr><td>A deleted record can remain in a backup for up to 6 months</td><td>nightly encrypted restic backup</td><td><code>restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6</code></td></tr>
+</tbody></table>
+<ul>
+<li><strong>The retention job.</strong> <code>/usr/local/sbin/visits-retention</code> runs from <code>/etc/cron.d/visits-retention</code> at 04:40 UTC. For each <code>.jsonl</code> store it drops the lines whose <code>ts</code> is more than 84 months old and rewrites the file in place, keeping owner and mode. A line it cannot read is kept. <code>visits-retention --dry</code> counts what would go and changes nothing. The source is in the appendix; its first loop (a MySQL visits database) and its last block (a video page) belong to this box and can be removed elsewhere.</li>
+<li><strong>Do not rotate the <code>.jsonl</code> stores with logrotate.</strong> An earlier yearly rule with <code>rotate 7</code> kept old copies the retention job never saw, so a record could have lasted about 8 years. The rule was deleted.</li>
+<li><strong>Stray copies count.</strong> A database dump or a copied data directory left in a home directory holds the same records, is outside the job, and goes into every backup. Two such dumps were found and deleted during this review.</li>
+<li><strong>What the text says about third parties</strong>, without naming any of them: location is looked up on the box; mail goes to a third-party provider whose servers include ones in the United States; the server is hosted in the United Kingdom; an encrypted backup is held in the European Union. Change each of these to match the other box.</li>
+<li><strong>Owner decisions to keep.</strong> The text names no regulator and has no right-to-complain sentence. It does not name the mail, hosting or backup providers.</li>
+<li><strong>File ownership.</strong> <code>privacy-content.php</code> must stay <code>root:www-data</code>, mode <code>640</code>. Saving it with a tool that resets the group to <code>root</code> leaves every site's privacy page loading with status 200 and no policy text. That happened for about a minute on 29 November. After any edit, check <code>ls -l</code> and then load the page.</li>
+<li><strong>The daily summary.</strong> The text says a daily summary of visits, with IP addresses and approximate locations, is emailed to the site owner. That is the daily visitor report (its own guide). Leave the sentence out on a box that does not run it.</li>
+</ul>
+<h2>14. Appendix: full sources</h2>
+<h3>contact-lib.php</h3>
+<pre><code class="language-php">&lt;?php
+declare(strict_types=1);
+/**
+ * Shared contact form back end for every site on this box.
+ * Lives outside all web roots. Recipient addresses are only ever here.
+ * Each site&#39;s contact.php calls Contact\boot(&#39;&lt;site key&gt;&#39;) first.
+ */
+namespace Contact;
+
+const SITES = [
+    &#39;highlyconfidential.co.uk&#39; =&gt; [
+        &#39;name&#39; =&gt; &#39;highlyconfidential.co.uk&#39;, &#39;url&#39; =&gt; &#39;https://highlyconfidential.co.uk&#39;,
+        &#39;recipient&#39; =&gt; &#39;robert@highlyconfidential.co.uk&#39;, &#39;sender&#39; =&gt; &#39;server@highlyconfidential.co.uk&#39;,
+        &#39;data&#39; =&gt; &#39;/var/www/highlyconfidential.co.uk/data&#39;,
+        &#39;logo&#39; =&gt; &#39;https://highlyconfidential.co.uk/logo-mark-512.png&#39;, &#39;accent&#39; =&gt; &#39;#0f172a&#39;,
+    ],
+    &#39;robertpowell.net&#39; =&gt; [
+        &#39;name&#39; =&gt; &#39;robertpowell.net&#39;, &#39;url&#39; =&gt; &#39;https://robertpowell.net&#39;,
+        &#39;recipient&#39; =&gt; &#39;mail@robertpowell.net&#39;, &#39;sender&#39; =&gt; &#39;server@robertpowell.net&#39;,
+        &#39;data&#39; =&gt; &#39;/var/www/shared/contact/data/robertpowell.net&#39;, &#39;logo&#39; =&gt; &#39;&#39;, &#39;accent&#39; =&gt; &#39;#fa4a04&#39;,
+    ],
+    &#39;rpowell.co.uk&#39; =&gt; [
+        &#39;name&#39; =&gt; &#39;rpowell.co.uk&#39;, &#39;url&#39; =&gt; &#39;https://rpowell.co.uk&#39;,
+        &#39;recipient&#39; =&gt; &#39;robert@rpowell.co.uk&#39;, &#39;sender&#39; =&gt; &#39;server@rpowell.co.uk&#39;,
+        &#39;data&#39; =&gt; &#39;/var/www/shared/contact/data/rpowell.co.uk&#39;, &#39;logo&#39; =&gt; &#39;&#39;, &#39;accent&#39; =&gt; &#39;#fa4a04&#39;,
+    ],
+    &#39;ultrasecret.net&#39; =&gt; [
+        &#39;name&#39; =&gt; &#39;ultrasecret.net&#39;, &#39;url&#39; =&gt; &#39;https://ultrasecret.net&#39;,
+        &#39;recipient&#39; =&gt; &#39;robert@ultrasecret.net&#39;, &#39;sender&#39; =&gt; &#39;server@ultrasecret.net&#39;,
+        &#39;data&#39; =&gt; &#39;/var/www/shared/contact/data/ultrasecret.net&#39;, &#39;logo&#39; =&gt; &#39;&#39;, &#39;accent&#39; =&gt; &#39;#0f172a&#39;,
+    ],
+    &#39;robertpowell.org&#39; =&gt; [
+        &#39;name&#39; =&gt; &#39;robertpowell.org&#39;, &#39;url&#39; =&gt; &#39;https://robertpowell.org&#39;,
+        &#39;recipient&#39; =&gt; &#39;mail@robertpowell.org&#39;, &#39;sender&#39; =&gt; &#39;server@robertpowell.org&#39;,
+        &#39;data&#39; =&gt; &#39;/var/www/robertpowell.org/data&#39;,
+        &#39;logo&#39; =&gt; &#39;https://robertpowell.org/logo-mark-512.png&#39;, &#39;accent&#39; =&gt; &#39;#0f172a&#39;,
+    ],
+    &#39;ittybit.co.uk&#39; =&gt; [
+        &#39;name&#39; =&gt; &#39;ittybit.co.uk&#39;, &#39;url&#39; =&gt; &#39;https://ittybit.co.uk&#39;,
+        &#39;recipient&#39; =&gt; &#39;mail@ittybit.co.uk&#39;, &#39;sender&#39; =&gt; &#39;server@ittybit.co.uk&#39;,
+        &#39;data&#39; =&gt; &#39;/var/www/ittybit.co.uk/data&#39;,
+        &#39;logo&#39; =&gt; &#39;https://ittybit.co.uk/logo-mark-512.png&#39;, &#39;accent&#39; =&gt; &#39;#0f172a&#39;,
+    ],
+    &#39;robertpowell.com&#39; =&gt; [
+        &#39;name&#39; =&gt; &#39;robertpowell.com&#39;, &#39;url&#39; =&gt; &#39;https://robertpowell.com&#39;,
+        &#39;recipient&#39; =&gt; &#39;mail@robertpowell.com&#39;, &#39;sender&#39; =&gt; &#39;server@robertpowell.com&#39;,
+        &#39;data&#39; =&gt; &#39;/var/www/shared/contact/data/robertpowell.com&#39;, &#39;logo&#39; =&gt; &#39;&#39;, &#39;accent&#39; =&gt; &#39;#a3571a&#39;,
+    ],
+];
+
+const LIMITS        = [&#39;ip_hour&#39; =&gt; 3, &#39;ip_day&#39; =&gt; 6, &#39;all_day&#39; =&gt; 40];
+const ALLOW_IPS     = [&#39;81.103.25.79&#39;];   // owner: never rate limited (human checks still apply)
+const TOKEN_MIN_AGE = 4;        // form must have been open at least this many seconds
+const TOKEN_MAX_AGE = 3600;     // and no more than an hour
+const SLIDE_MIN_MS  = 120;      // a real drag takes time
+const SLIDE_MAX_MS  = 30000;
+const SLIDE_MIN_MOVES = 6;      // and produces intermediate pointer events
+const MAX_LEN = [&#39;name&#39; =&gt; 120, &#39;email&#39; =&gt; 254, &#39;subject&#39; =&gt; 160, &#39;message&#39; =&gt; 5000];
+
+function boot(string $key): array {
+    if (!isset(SITES[$key])) { throw new \RuntimeException(&quot;unknown site $key&quot;); }
+    $GLOBALS[&#39;__contact_site&#39;] = SITES[$key] + [&#39;key&#39; =&gt; $key];
+    return $GLOBALS[&#39;__contact_site&#39;];
+}
+
+function cfg(string $k): string {
+    return (string)($GLOBALS[&#39;__contact_site&#39;][$k] ?? &#39;&#39;);
+}
+
+function data_dir(): string { return cfg(&#39;data&#39;); }
+
+function secret(): string {
+    static $s = null;
+    if ($s === null) {
+        $s = trim((string)@file_get_contents(data_dir() . &#39;/secret&#39;));
+        if ($s === &#39;&#39;) { throw new \RuntimeException(&#39;contact form secret missing&#39;); }
+    }
+    return $s;
+}
+
+function client_ip(): string {
+    return $_SERVER[&#39;REMOTE_ADDR&#39;] ?? &#39;0.0.0.0&#39;;
+}
+
+/* ---------- proof-of-open token (issued with the form, single use) ---------- */
+
+function token_issue(): string {
+    $ts = time();
+    $nonce = bin2hex(random_bytes(12));
+    $mac = hash_hmac(&#39;sha256&#39;, &quot;$ts|$nonce&quot;, secret());
+    return &quot;$ts.$nonce.$mac&quot;;
+}
+
+/** @return string|null error text, null if fine */
+function token_check(string $tok): ?string {
+    $p = explode(&#39;.&#39;, $tok);
+    if (count($p) !== 3 || !ctype_digit($p[0]) || !ctype_xdigit($p[1]) || !ctype_xdigit($p[2])) {
+        return &#39;The form token was missing or malformed. Reload the page and try again.&#39;;
+    }
+    [$ts, $nonce, $mac] = $p;
+    if (!hash_equals(hash_hmac(&#39;sha256&#39;, &quot;$ts|$nonce&quot;, secret()), $mac)) {
+        return &#39;The form token did not verify. Reload the page and try again.&#39;;
+    }
+    $age = time() - (int)$ts;
+    if ($age &lt; TOKEN_MIN_AGE) { return &#39;That was very quick. Take a moment, then slide to send.&#39;; }
+    if ($age &gt; TOKEN_MAX_AGE) { return &#39;This form has been open for over an hour. Reload the page and try again.&#39;; }
+    if (file_exists(data_dir() . &#39;/nonces/&#39; . $nonce)) { return &#39;This form has already been sent. Reload the page to send another.&#39;; }
+    return null;
+}
+
+/** Spend the token. Only called once the message is actually going out. */
+function token_burn(string $tok): void {
+    $nonce = explode(&#39;.&#39;, $tok)[1] ?? &#39;&#39;;
+    if ($nonce !== &#39;&#39;) { @touch(data_dir() . &#39;/nonces/&#39; . $nonce); }
+    // prune old nonces now and then
+    if (random_int(1, 20) === 1) {
+        foreach (glob(data_dir() . &#39;/nonces/*&#39;) ?: [] as $g) {
+            if (filemtime($g) &lt; time() - TOKEN_MAX_AGE - 60) { @unlink($g); }
+        }
+    }
+}
+
+/* ---------- human check: the slide must look like a slide ---------- */
+
+function slide_check(array $post): ?string {
+    $ms = (int)($post[&#39;slide_ms&#39;] ?? 0);
+    $moves = (int)($post[&#39;slide_moves&#39;] ?? 0);
+    if ($ms &lt; SLIDE_MIN_MS || $ms &gt; SLIDE_MAX_MS || $moves &lt; SLIDE_MIN_MOVES) {
+        return &#39;Please slide the lock all the way across to send.&#39;;
+    }
+    if (($post[&#39;company&#39;] ?? &#39;&#39;) !== &#39;&#39;) {      // honeypot: humans never see this field
+        return &#39;Message rejected.&#39;;
+    }
+    return null;
+}
+
+/* ---------- rate limiting: per IP and site-wide, file backed ---------- */
+
+function ratelimit(string $ip, bool $record): ?string {
+    if (in_array($ip, ALLOW_IPS, true)) { return null; }
+    $f = data_dir() . &#39;/ratelimit.json&#39;;
+    $h = fopen($f, &#39;c+&#39;);
+    if (!$h) { return null; }                    // never block on our own failure
+    flock($h, LOCK_EX);
+    $raw = stream_get_contents($h);
+    $db = $raw ? (json_decode($raw, true) ?: []) : [];
+    $now = time();
+    $key = hash(&#39;sha256&#39;, $ip . secret());       // IPs are not stored in clear in this file
+    $db[&#39;ips&#39;] = $db[&#39;ips&#39;] ?? [];
+    $db[&#39;all&#39;] = array_values(array_filter($db[&#39;all&#39;] ?? [], fn($t) =&gt; $t &gt; $now - 86400));
+    foreach ($db[&#39;ips&#39;] as $k =&gt; $ts) {
+        $db[&#39;ips&#39;][$k] = array_values(array_filter($ts, fn($t) =&gt; $t &gt; $now - 86400));
+        if (!$db[&#39;ips&#39;][$k]) { unset($db[&#39;ips&#39;][$k]); }
+    }
+    $mine = $db[&#39;ips&#39;][$key] ?? [];
+    $hour = count(array_filter($mine, fn($t) =&gt; $t &gt; $now - 3600));
+    $err = null;
+    if ($hour &gt;= LIMITS[&#39;ip_hour&#39;])            { $err = &#39;You have sent several messages in the last hour. Please try again later.&#39;; }
+    elseif (count($mine) &gt;= LIMITS[&#39;ip_day&#39;])  { $err = &#39;You have reached the daily limit for messages. Please try again tomorrow.&#39;; }
+    elseif (count($db[&#39;all&#39;]) &gt;= LIMITS[&#39;all_day&#39;]) { $err = &#39;The contact form is busy today. Please try again tomorrow.&#39;; }
+    if ($err === null &amp;&amp; $record) {
+        $db[&#39;ips&#39;][$key][] = $now;
+        $db[&#39;all&#39;][] = $now;
+    }
+    ftruncate($h, 0); rewind($h);
+    fwrite($h, json_encode($db));
+    flock($h, LOCK_UN); fclose($h);
+    return $err;
+}
+
+/* ---------- validation ---------- */
+
+/* Every field is plain text. clean() removes what cannot be seen (control characters, zero-width and
+   bidirectional format characters, soft hyphens, BOMs; the zero-width joiner is kept so emoji sequences
+   survive) and normalises line endings. markup() refuses anything that could be read as a tag: the form
+   strips &lt; and &gt; as they are typed, so a submission still carrying them did not come through the form. */
+function clean(string $s, int $max): string {
+    $s = preg_replace(&#39;/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|(?!\x{200D})\p{Cf}/u&#39;, &#39;&#39;, $s) ?? &#39;&#39;;
+    $s = trim(str_replace([&quot;\r\n&quot;, &quot;\r&quot;], &quot;\n&quot;, $s));
+    return mb_substr($s, 0, $max);
+}
+
+function markup(string $s): bool { return preg_match(&#39;/[&lt;&gt;]/&#39;, $s) === 1; }
+const PLAIN_TEXT_MSG = &#39;Plain text only, please: the characters &lt; and &gt; are not allowed.&#39;;
+
+/** @return array{0: array&lt;string,string&gt;, 1: array&lt;string,string&gt;} [errors, values] */
+function validate(array $post): array {
+    $v = [
+        &#39;name&#39;    =&gt; clean((string)($post[&#39;name&#39;] ?? &#39;&#39;), MAX_LEN[&#39;name&#39;]),
+        &#39;email&#39;   =&gt; clean((string)($post[&#39;email&#39;] ?? &#39;&#39;), MAX_LEN[&#39;email&#39;]),
+        &#39;subject&#39; =&gt; clean((string)($post[&#39;subject&#39;] ?? &#39;&#39;), MAX_LEN[&#39;subject&#39;]),
+        &#39;message&#39; =&gt; clean((string)($post[&#39;message&#39;] ?? &#39;&#39;), MAX_LEN[&#39;message&#39;]),
+    ];
+    $e = [];
+    if (mb_strlen($v[&#39;name&#39;]) &lt; 2)      { $e[&#39;name&#39;] = &#39;Please tell me your name.&#39;; }
+    if (preg_match(&#39;/[\r\n]/&#39;, $v[&#39;name&#39;] . $v[&#39;subject&#39;] . $v[&#39;email&#39;])) { $e[&#39;name&#39;] = &#39;Line breaks are not allowed here.&#39;; }
+    if ($v[&#39;email&#39;] === &#39;&#39; || !filter_var($v[&#39;email&#39;], FILTER_VALIDATE_EMAIL)) {
+        $e[&#39;email&#39;] = &#39;That does not look like a valid email address.&#39;;
+    } else {
+        $dom = substr(strrchr($v[&#39;email&#39;], &#39;@&#39;), 1);
+        if (!checkdnsrr($dom, &#39;MX&#39;) &amp;&amp; !checkdnsrr($dom, &#39;A&#39;) &amp;&amp; !checkdnsrr($dom, &#39;AAAA&#39;)) {
+            $e[&#39;email&#39;] = &#39;That email domain does not accept mail.&#39;;
+        }
+    }
+    if (mb_strlen($v[&#39;subject&#39;]) &lt; 2)   { $e[&#39;subject&#39;] = &#39;Please give the message a subject.&#39;; }
+    if (mb_strlen($v[&#39;message&#39;]) &lt; 10)  { $e[&#39;message&#39;] = &#39;Please write a little more in the message.&#39;; }
+    foreach ([&#39;name&#39;, &#39;email&#39;, &#39;subject&#39;, &#39;message&#39;] as $k) {
+        if (markup($v[$k])) { $e[$k] = PLAIN_TEXT_MSG; }
+    }
+    return [$e, $v];
+}
+
+/* ---------- sender context: where and what they are using ---------- */
+
+function geo(string $ip): array {
+    if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+        return [&#39;note&#39; =&gt; &#39;private or local address&#39;];
+    }
+    /* Looked up on this box (geo-local.php, ROP-341): the address is never sent to a third party. */
+    require_once __DIR__ . &#39;/geo-local.php&#39;;
+    $g = \GeoLocal\lookup($ip);
+    return ($g[&#39;status&#39;] ?? &#39;&#39;) === &#39;success&#39; ? $g : [&#39;note&#39; =&gt; &#39;lookup unavailable&#39;];
+}
+
+function flag(string $cc): string {
+    $cc = strtoupper($cc);
+    if (!preg_match(&#39;/^[A-Z]{2}$/&#39;, $cc)) { return &#39;&#39;; }
+    return mb_chr(0x1F1E6 + ord($cc[0]) - 65) . mb_chr(0x1F1E6 + ord($cc[1]) - 65);
+}
+
+function ua_parse(string $ua): array {
+    $b = &#39;Unknown browser&#39;; $o = &#39;Unknown OS&#39;; $d = &#39;Desktop&#39;;
+    if (preg_match(&#39;/iPhone|iPad|iPod/i&#39;, $ua))       { $o = &#39;iOS&#39;; $d = preg_match(&#39;/iPad/i&#39;, $ua) ? &#39;Tablet&#39; : &#39;Phone&#39;; }
+    elseif (preg_match(&#39;/Android/i&#39;, $ua))            { $o = &#39;Android&#39;; $d = preg_match(&#39;/Mobile/i&#39;, $ua) ? &#39;Phone&#39; : &#39;Tablet&#39;; }
+    elseif (preg_match(&#39;/Windows NT ([\d.]+)/&#39;, $ua, $m)) { $o = &#39;Windows&#39; . (($m[1] === &#39;10.0&#39;) ? &#39; 10/11&#39; : &#39;&#39;); }
+    elseif (preg_match(&#39;/Mac OS X ([\d_]+)/&#39;, $ua, $m)) { $o = &#39;macOS &#39; . str_replace(&#39;_&#39;, &#39;.&#39;, $m[1]); }
+    elseif (preg_match(&#39;/CrOS/&#39;, $ua))                { $o = &#39;ChromeOS&#39;; }
+    elseif (preg_match(&#39;/Linux/&#39;, $ua))               { $o = &#39;Linux&#39;; }
+    if (preg_match(&#39;/Edg(?:e|A|iOS)?\/([\d.]+)/&#39;, $ua, $m))       { $b = &#39;Edge &#39; . $m[1]; }
+    elseif (preg_match(&#39;/OPR\/([\d.]+)/&#39;, $ua, $m))                { $b = &#39;Opera &#39; . $m[1]; }
+    elseif (preg_match(&#39;/Firefox\/([\d.]+)/&#39;, $ua, $m))            { $b = &#39;Firefox &#39; . $m[1]; }
+    elseif (preg_match(&#39;/(?:Chrome|CriOS)\/([\d.]+)/&#39;, $ua, $m))   { $b = &#39;Chrome &#39; . $m[1]; }
+    elseif (preg_match(&#39;/Version\/([\d.]+).*Safari/&#39;, $ua, $m))    { $b = &#39;Safari &#39; . $m[1]; }
+    elseif (preg_match(&#39;/curl\/([\d.]+)/&#39;, $ua, $m))               { $b = &#39;curl &#39; . $m[1]; $d = &#39;Script&#39;; }
+    return [&#39;browser&#39; =&gt; $b, &#39;os&#39; =&gt; $o, &#39;device&#39; =&gt; $d];
+}
+
+
+/* ---------- slide telemetry: what the human check actually saw ---------- */
+
+/** Parse the client&#39;s slide_path JSON into metrics. Never rejects; this is evidence, not a gate. */
+function telemetry(array $post): array {
+    $raw = (string)($post[&#39;slide_path&#39;] ?? &#39;&#39;);
+    $t = [&#39;present&#39; =&gt; false, &#39;input&#39; =&gt; &#39;unknown&#39;, &#39;ms&#39; =&gt; (int)($post[&#39;slide_ms&#39;] ?? 0), &#39;moves&#39; =&gt; (int)($post[&#39;slide_moves&#39;] ?? 0)];
+    if ($raw === &#39;&#39; || strlen($raw) &gt; 20000) { return $t; }
+    $j = json_decode($raw, true);
+    if (!is_array($j) || !isset($j[&#39;path&#39;]) || !is_array($j[&#39;path&#39;])) { return $t; }
+    $pts = [];
+    foreach (array_slice($j[&#39;path&#39;], 0, 400) as $pt) {
+        if (is_array($pt) &amp;&amp; count($pt) === 2 &amp;&amp; is_numeric($pt[0]) &amp;&amp; is_numeric($pt[1])) {
+            $pts[] = [(int)$pt[0], (int)$pt[1]];
+        }
+    }
+    $t[&#39;present&#39;] = count($pts) &gt;= 2;
+    $t[&#39;input&#39;]   = preg_replace(&#39;/[^a-z]/&#39;, &#39;&#39;, strtolower((string)($j[&#39;input&#39;] ?? &#39;&#39;))) ?: &#39;unknown&#39;;
+    $t[&#39;travel&#39;]  = max(1, (int)($j[&#39;travel&#39;] ?? 0));
+    $t[&#39;width&#39;]   = (int)($j[&#39;w&#39;] ?? 0);
+    $t[&#39;dpr&#39;]     = round((float)($j[&#39;dpr&#39;] ?? 1), 2);
+    $t[&#39;touch_capable&#39;] = !empty($j[&#39;touch&#39;]);
+    $t[&#39;path&#39;]    = $pts;
+    if (!$t[&#39;present&#39;]) { return $t; }
+    // derived metrics
+    $n = count($pts); $dur = max(1, $pts[$n - 1][0] - $pts[0][0]);
+    $dist = 0; $rev = 0; $gaps = []; $lastdir = 0; $maxgap = 0;
+    for ($i = 1; $i &lt; $n; $i++) {
+        $dx = $pts[$i][1] - $pts[$i - 1][1]; $dt = $pts[$i][0] - $pts[$i - 1][0];
+        $dist += abs($dx); $gaps[] = $dt; $maxgap = max($maxgap, $dt);
+        $dir = $dx &lt;=&gt; 0;
+        if ($dir !== 0 &amp;&amp; $lastdir !== 0 &amp;&amp; $dir !== $lastdir) { $rev++; }
+        if ($dir !== 0) { $lastdir = $dir; }
+    }
+    $mean = array_sum($gaps) / max(1, count($gaps));
+    $var = 0; foreach ($gaps as $g) { $var += ($g - $mean) ** 2; }
+    $sd = sqrt($var / max(1, count($gaps)));
+    $net = $pts[$n - 1][1] - $pts[0][1];
+    // per-slice speed profile (24 slices) and position profile for the strips
+    $slices = 24; $speed = array_fill(0, $slices, 0); $posn = array_fill(0, $slices, 0);
+    for ($i = 1; $i &lt; $n; $i++) {
+        $k = min($slices - 1, (int)(($pts[$i][0] - $pts[0][0]) / $dur * $slices));
+        $speed[$k] += abs($pts[$i][1] - $pts[$i - 1][1]);
+        $posn[$k] = max($posn[$k], $pts[$i][1]);
+    }
+    for ($k = 1; $k &lt; $slices; $k++) { if ($posn[$k] === 0) { $posn[$k] = $posn[$k - 1]; } }
+    $t += [
+        &#39;samples&#39; =&gt; $n, &#39;duration_ms&#39; =&gt; $dur, &#39;distance_px&#39; =&gt; $dist, &#39;net_px&#39; =&gt; $net,
+        &#39;reversals&#39; =&gt; $rev, &#39;interval_mean_ms&#39; =&gt; round($mean, 1), &#39;interval_sd_ms&#39; =&gt; round($sd, 1),
+        &#39;longest_pause_ms&#39; =&gt; $maxgap, &#39;straightness&#39; =&gt; $dist &gt; 0 ? round($net / $dist, 3) : 0,
+        &#39;speed_profile&#39; =&gt; $speed, &#39;position_profile&#39; =&gt; $posn,
+        &#39;peak_speed&#39; =&gt; max(1, max($speed)),
+    ];
+    // a plain-language reading, deliberately hedged: evidence, not a verdict
+    $notes = [];
+    if ($sd &lt; 1.0 &amp;&amp; $n &gt; 10)            { $notes[] = &#39;perfectly regular timing (scripted?)&#39;; }
+    if ($rev === 0 &amp;&amp; $n &gt; 20)           { $notes[] = &#39;no backward wobble at all&#39;; }
+    if ($dur &lt; 250)                      { $notes[] = &#39;very fast&#39;; }
+    if ($t[&#39;input&#39;] === &#39;keyboard&#39;)      { $notes[] = &#39;keyboard hold, not a drag&#39;; }
+    if ($maxgap &gt; 2000)                  { $notes[] = &#39;long pause mid-drag&#39;; }
+    if (!$notes)                         { $notes[] = &#39;timing and wobble look like a hand&#39;; }
+    $t[&#39;reading&#39;] = implode(&#39;; &#39;, $notes);
+    return $t;
+}
+
+function telemetry_text(array $t): string {
+    if (!$t[&#39;present&#39;]) { return &quot;Slide telemetry: none captured (input {$t[&#39;input&#39;]}, {$t[&#39;ms&#39;]} ms, {$t[&#39;moves&#39;]} moves)\n&quot;; }
+    $o = &quot;Slide telemetry\n&quot;
+       . &quot;Input:        {$t[&#39;input&#39;]}&quot; . ($t[&#39;touch_capable&#39;] ? &#39; (touch-capable device)&#39; : &#39;&#39;) . &quot;\n&quot;
+       . &quot;Duration:     {$t[&#39;duration_ms&#39;]} ms over {$t[&#39;samples&#39;]} samples, {$t[&#39;moves&#39;]} pointer events\n&quot;
+       . &quot;Distance:     {$t[&#39;distance_px&#39;]} px moved, {$t[&#39;net_px&#39;]} px net of {$t[&#39;travel&#39;]} px track (straightness {$t[&#39;straightness&#39;]})\n&quot;
+       . &quot;Reversals:    {$t[&#39;reversals&#39;]}\n&quot;
+       . &quot;Intervals:    mean {$t[&#39;interval_mean_ms&#39;]} ms, sd {$t[&#39;interval_sd_ms&#39;]} ms, longest pause {$t[&#39;longest_pause_ms&#39;]} ms\n&quot;
+       . &quot;Reading:      {$t[&#39;reading&#39;]}\n&quot;
+       . &quot;Path:         &quot; . json_encode(array_slice($t[&#39;path&#39;], 0, 60)) . (count($t[&#39;path&#39;]) &gt; 60 ? &#39; …&#39; : &#39;&#39;) . &quot;\n&quot;;
+    return $o;
+}
+
+function telemetry_html(array $t, callable $row): string {
+    if (!$t[&#39;present&#39;]) {
+        return $row(&#39;Slide&#39;, &#39;No path captured &lt;span style=&quot;color:#64748b&quot;&gt;(input &#39; . h($t[&#39;input&#39;]) . &#39;, &#39; . (int)$t[&#39;ms&#39;] . &#39; ms, &#39; . (int)$t[&#39;moves&#39;] . &#39; moves)&lt;/span&gt;&#39;);
+    }
+    // Email clients drop empty &lt;div&gt;s and opacity, so each cell is a coloured &lt;td&gt; with a
+    // pre-blended shade (accent mixed towards a pale base) and a non-breaking space inside.
+    $accHex = ltrim(cfg(&#39;accent&#39;), &#39;#&#39;);
+    $rgb = strlen($accHex) === 6 ? [hexdec(substr($accHex, 0, 2)), hexdec(substr($accHex, 2, 2)), hexdec(substr($accHex, 4, 2))] : [15, 23, 42];
+    $shade = function (float $f) use ($rgb): string {
+        $base = [241, 245, 249];   // #f1f5f9
+        $f = max(0.08, min(1, $f));
+        return sprintf(&#39;#%02x%02x%02x&#39;, (int)round($base[0] + ($rgb[0] - $base[0]) * $f), (int)round($base[1] + ($rgb[1] - $base[1]) * $f), (int)round($base[2] + ($rgb[2] - $base[2]) * $f));
+    };
+    $strip = function (array $vals, int $peak, string $label) use ($shade): string {
+        $cells = &#39;&#39;;
+        foreach ($vals as $v) {
+            $cells .= &#39;&lt;td width=&quot;&#39; . number_format(100 / count($vals), 2) . &#39;%&quot; height=&quot;18&quot; bgcolor=&quot;&#39; . $shade($v / max(1, $peak)) . &#39;&quot; style=&quot;height:18px;background:&#39; . $shade($v / max(1, $peak)) . &#39;;font-size:1px;line-height:18px&quot;&gt;&amp;nbsp;&lt;/td&gt;&#39;;
+        }
+        return &#39;&lt;div style=&quot;font:600 9px/1.6 ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:#94a3b8;margin:8px 0 2px&quot;&gt;&#39; . $label . &#39;&lt;/div&gt;&#39;
+             . &#39;&lt;table width=&quot;100%&quot; cellpadding=&quot;0&quot; cellspacing=&quot;2&quot; border=&quot;0&quot; style=&quot;table-layout:fixed;width:100%;border-collapse:separate;border-spacing:2px 0&quot;&gt;&lt;tr&gt;&#39; . $cells . &#39;&lt;/tr&gt;&lt;/table&gt;&#39;;
+    };
+    $stat = fn(string $k, $v) =&gt; &#39;&lt;td style=&quot;padding:6px 10px 6px 0;vertical-align:top;white-space:nowrap&quot;&gt;&lt;div style=&quot;font:600 9px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:#94a3b8&quot;&gt;&#39; . $k . &#39;&lt;/div&gt;&lt;div style=&quot;font:600 13px ui-monospace,Menlo,monospace;color:#0f172a&quot;&gt;&#39; . (string)$v . &#39;&lt;/div&gt;&lt;/td&gt;&#39;;
+    $body = &#39;&lt;table cellpadding=&quot;0&quot; cellspacing=&quot;0&quot;&gt;&lt;tr&gt;&#39;
+        . $stat(&#39;Input&#39;, h($t[&#39;input&#39;]) . ($t[&#39;touch_capable&#39;] ? &#39; &lt;span style=&quot;color:#94a3b8;font-weight:400&quot;&gt;touch device&lt;/span&gt;&#39; : &#39;&#39;))
+        . $stat(&#39;Duration&#39;, (int)$t[&#39;duration_ms&#39;] . &#39; ms&#39;)
+        . $stat(&#39;Events&#39;, (int)$t[&#39;moves&#39;] . &#39; &lt;span style=&quot;color:#94a3b8;font-weight:400&quot;&gt;/ &#39; . (int)$t[&#39;samples&#39;] . &#39; samples&lt;/span&gt;&#39;)
+        . $stat(&#39;Reversals&#39;, (int)$t[&#39;reversals&#39;])
+        . &#39;&lt;/tr&gt;&lt;tr&gt;&#39;
+        . $stat(&#39;Distance&#39;, (int)$t[&#39;distance_px&#39;] . &#39; px &lt;span style=&quot;color:#94a3b8;font-weight:400&quot;&gt;of &#39; . (int)$t[&#39;travel&#39;] . &#39;&lt;/span&gt;&#39;)
+        . $stat(&#39;Straightness&#39;, h((string)$t[&#39;straightness&#39;]))
+        . $stat(&#39;Interval&#39;, h((string)$t[&#39;interval_mean_ms&#39;]) . &#39; ms &lt;span style=&quot;color:#94a3b8;font-weight:400&quot;&gt;sd &#39; . h((string)$t[&#39;interval_sd_ms&#39;]) . &#39;&lt;/span&gt;&#39;)
+        . $stat(&#39;Longest pause&#39;, (int)$t[&#39;longest_pause_ms&#39;] . &#39; ms&#39;)
+        . &#39;&lt;/tr&gt;&lt;/table&gt;&#39;
+        . $strip($t[&#39;speed_profile&#39;], (int)$t[&#39;peak_speed&#39;], &#39;Speed over time&#39;)
+        . $strip($t[&#39;position_profile&#39;], (int)$t[&#39;travel&#39;], &#39;Position over time&#39;)
+        . &#39;&lt;div style=&quot;font:12px -apple-system,Segoe UI,Arial,sans-serif;color:#334155;margin-top:8px&quot;&gt;&lt;b&gt;Reading:&lt;/b&gt; &#39; . h($t[&#39;reading&#39;]) . &#39;&lt;/div&gt;&#39;;
+    return $row(&#39;Slide&#39;, $body);
+}
+
+/* ---------- the email ---------- */
+
+function h(string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, &#39;UTF-8&#39;); }
+
+function build_email(array $v, array $ctx): array {
+    $g = $ctx[&#39;geo&#39;]; $u = $ctx[&#39;ua&#39;];
+    $place = implode(&#39;, &#39;, array_filter([$g[&#39;city&#39;] ?? &#39;&#39;, $g[&#39;regionName&#39;] ?? &#39;&#39;, $g[&#39;country&#39;] ?? &#39;&#39;]));
+    $place = $place !== &#39;&#39; ? $place : ($g[&#39;note&#39;] ?? &#39;unknown&#39;);
+    $fl = flag($g[&#39;countryCode&#39;] ?? &#39;&#39;);
+    $map = (isset($g[&#39;lat&#39;], $g[&#39;lon&#39;]))
+        ? sprintf(&#39;https://www.openstreetmap.org/?mlat=%.4f&amp;mlon=%.4f#map=11/%.4f/%.4f&#39;, $g[&#39;lat&#39;], $g[&#39;lon&#39;], $g[&#39;lat&#39;], $g[&#39;lon&#39;])
+        : &#39;&#39;;
+    $netflags = implode(&#39; &#39;, array_filter([
+        !empty($g[&#39;hosting&#39;]) ? &#39;hosting&#39; : &#39;&#39;, !empty($g[&#39;proxy&#39;]) ? &#39;proxy/VPN&#39; : &#39;&#39;, !empty($g[&#39;mobile&#39;]) ? &#39;mobile&#39; : &#39;&#39;]));
+    $when = $ctx[&#39;when&#39;]-&gt;format(&#39;D j M Y, H:i:s T&#39;);
+
+    $subject = &#39;[&#39; . cfg(&#39;name&#39;) . &#39; contact] &#39; . $v[&#39;subject&#39;];
+
+    $text = &quot;New message via &quot; . cfg(&#39;name&#39;) . &quot;\n\n&quot;
+        . &quot;From:    {$v[&#39;name&#39;]} &lt;{$v[&#39;email&#39;]}&gt;\n&quot;
+        . &quot;Subject: {$v[&#39;subject&#39;]}\n&quot;
+        . &quot;Sent:    $when\n\n&quot;
+        . &quot;----------------------------------------\n{$v[&#39;message&#39;]}\n----------------------------------------\n\n&quot;
+        . &quot;Sender details\n&quot;
+        . &quot;IP address:  {$ctx[&#39;ip&#39;]}\n&quot;
+        . &quot;Location:    $place&quot; . ($fl ? &quot; $fl&quot; : &#39;&#39;) . &quot;\n&quot;
+        . (isset($g[&#39;zip&#39;]) &amp;&amp; $g[&#39;zip&#39;] !== &#39;&#39; ? &quot;Postcode:    {$g[&#39;zip&#39;]}\n&quot; : &#39;&#39;)
+        . ($map ? &quot;Map:         $map\n&quot; : &#39;&#39;)
+        . &quot;Network:     &quot; . ($g[&#39;isp&#39;] ?? &#39;?&#39;) . (isset($g[&#39;as&#39;]) ? &quot; ({$g[&#39;as&#39;]})&quot; : &#39;&#39;) . ($netflags ? &quot; [$netflags]&quot; : &#39;&#39;) . &quot;\n&quot;
+        . &quot;Timezone:    &quot; . ($g[&#39;timezone&#39;] ?? &#39;?&#39;) . &quot;\n&quot;
+        . &quot;Browser:     {$u[&#39;browser&#39;]} on {$u[&#39;os&#39;]} ({$u[&#39;device&#39;]})\n&quot;
+        . &quot;Language:    {$ctx[&#39;lang&#39;]}\n&quot;
+        . &quot;User agent:  {$ctx[&#39;ua_raw&#39;]}\n&quot;
+        . &quot;Referrer:    {$ctx[&#39;ref&#39;]}\n\n&quot;
+        . telemetry_text($ctx[&#39;tele&#39;]);
+
+    $row = fn(string $k, string $val, bool $mono = false) =&gt;
+        &#39;&lt;tr&gt;&lt;td style=&quot;padding:7px 12px;border-bottom:1px solid #e2e8f0;font:600 11px/1.4 ui-monospace,Menlo,monospace;&#39;
+        . &#39;letter-spacing:.06em;text-transform:uppercase;color:#64748b;white-space:nowrap;vertical-align:top;width:110px&quot;&gt;&#39; . h($k) . &#39;&lt;/td&gt;&#39;
+        . &#39;&lt;td style=&quot;padding:7px 12px;border-bottom:1px solid #e2e8f0;font:&#39; . ($mono ? &#39;12px ui-monospace,Menlo,monospace&#39; : &#39;14px -apple-system,Segoe UI,Arial,sans-serif&#39;)
+        . &#39;;color:#0f172a;vertical-align:top;word-break:break-word&quot;&gt;&#39; . $val . &#39;&lt;/td&gt;&lt;/tr&gt;&#39;;
+    $chip = fn(string $t, string $bg) =&gt; &#39;&lt;span style=&quot;display:inline-block;font:600 10px/1.6 ui-monospace,Menlo,monospace;color:#fff;background:&#39;
+        . $bg . &#39;;padding:1px 7px;border-radius:3px;margin-left:6px;letter-spacing:.04em&quot;&gt;&#39; . h($t) . &#39;&lt;/span&gt;&#39;;
+    $chips = (!empty($g[&#39;hosting&#39;]) ? $chip(&#39;hosting&#39;, &#39;#b3541f&#39;) : &#39;&#39;) . (!empty($g[&#39;proxy&#39;]) ? $chip(&#39;proxy / vpn&#39;, &#39;#7c3aed&#39;) : &#39;&#39;)
+        . (!empty($g[&#39;mobile&#39;]) ? $chip(&#39;mobile&#39;, &#39;#26304d&#39;) : &#39;&#39;);
+
+    $html = &#39;&lt;!doctype html&gt;&lt;html&gt;&lt;body style=&quot;margin:0;padding:0;background:#f1f5f9&quot;&gt;&#39;
+        . &#39;&lt;table width=&quot;100%&quot; cellpadding=&quot;0&quot; cellspacing=&quot;0&quot; style=&quot;background:#f1f5f9;padding:28px 12px&quot;&gt;&lt;tr&gt;&lt;td align=&quot;center&quot;&gt;&#39;
+        . &#39;&lt;table width=&quot;620&quot; cellpadding=&quot;0&quot; cellspacing=&quot;0&quot; style=&quot;max-width:620px;width:100%&quot;&gt;&#39;
+        // header
+        . &#39;&lt;tr&gt;&lt;td style=&quot;padding:0 0 18px&quot;&gt;&lt;table cellpadding=&quot;0&quot; cellspacing=&quot;0&quot;&gt;&lt;tr&gt;&#39;
+        . &#39;&lt;td style=&quot;padding-right:12px&quot;&gt;&#39; . (cfg(&#39;logo&#39;) !== &#39;&#39;
+            ? &#39;&lt;img src=&quot;&#39; . h(cfg(&#39;logo&#39;)) . &#39;&quot; width=&quot;40&quot; height=&quot;40&quot; alt=&quot;&quot; style=&quot;display:block;border-radius:10px&quot;&gt;&#39;
+            : &#39;&lt;div style=&quot;width:40px;height:40px;border-radius:10px;background:&#39; . h(cfg(&#39;accent&#39;)) . &#39;;color:#fff;font:700 20px/40px -apple-system,Segoe UI,Arial,sans-serif;text-align:center&quot;&gt;&#39; . h(strtoupper(substr(cfg(&#39;name&#39;), 0, 1))) . &#39;&lt;/div&gt;&#39;)
+        . &#39;&lt;/td&gt;&#39;
+        . &#39;&lt;td&gt;&lt;div style=&quot;font:700 19px/1.2 -apple-system,Segoe UI,Arial,sans-serif;color:#0f172a;letter-spacing:-.02em&quot;&gt;New message&lt;/div&gt;&#39;
+        . &#39;&lt;div style=&quot;font:13px -apple-system,Segoe UI,Arial,sans-serif;color:#64748b;margin-top:2px&quot;&gt;via &#39; . h(cfg(&#39;name&#39;)) . &#39; &amp;middot; &#39; . h($when) . &#39;&lt;/div&gt;&lt;/td&gt;&#39;
+        . &#39;&lt;/tr&gt;&lt;/table&gt;&lt;/td&gt;&lt;/tr&gt;&#39;
+        // message card
+        . &#39;&lt;tr&gt;&lt;td&gt;&lt;table width=&quot;100%&quot; cellpadding=&quot;0&quot; cellspacing=&quot;0&quot; style=&quot;background:#fff;border:1px solid #e2e8f0;border-left:4px solid &#39; . h(cfg(&#39;accent&#39;)) . &#39;;border-radius:8px&quot;&gt;&#39;
+        . &#39;&lt;tr&gt;&lt;td style=&quot;padding:18px 20px 6px&quot;&gt;&#39;
+        . &#39;&lt;div style=&quot;font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.09em;text-transform:uppercase;color:#64748b&quot;&gt;From&lt;/div&gt;&#39;
+        . &#39;&lt;div style=&quot;font:600 16px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#0f172a;margin-top:4px&quot;&gt;&#39; . h($v[&#39;name&#39;])
+        . &#39; &lt;a href=&quot;mailto:&#39; . h($v[&#39;email&#39;]) . &#39;&quot; style=&quot;font-weight:400;color:#334155&quot;&gt;&amp;lt;&#39; . h($v[&#39;email&#39;]) . &#39;&amp;gt;&lt;/a&gt;&lt;/div&gt;&#39;
+        . &#39;&lt;div style=&quot;font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.09em;text-transform:uppercase;color:#64748b;margin-top:14px&quot;&gt;Subject&lt;/div&gt;&#39;
+        . &#39;&lt;div style=&quot;font:15px/1.4 -apple-system,Segoe UI,Arial,sans-serif;color:#0f172a;margin-top:4px&quot;&gt;&#39; . h($v[&#39;subject&#39;]) . &#39;&lt;/div&gt;&#39;
+        . &#39;&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;padding:14px 20px 20px&quot;&gt;&#39;
+        . &#39;&lt;div style=&quot;font:15px/1.65 -apple-system,Segoe UI,Arial,sans-serif;color:#0f172a;white-space:pre-wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:14px 16px&quot;&gt;&#39;
+        . h($v[&#39;message&#39;]) . &#39;&lt;/div&gt;&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;&lt;/td&gt;&lt;/tr&gt;&#39;
+        // sender details
+        . &#39;&lt;tr&gt;&lt;td style=&quot;padding-top:22px&quot;&gt;&lt;div style=&quot;font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.09em;text-transform:uppercase;color:#64748b;padding-bottom:8px&quot;&gt;Sender details&lt;/div&gt;&#39;
+        . &#39;&lt;table width=&quot;100%&quot; cellpadding=&quot;0&quot; cellspacing=&quot;0&quot; style=&quot;background:#fff;border:1px solid #e2e8f0;border-radius:8px;border-collapse:separate;overflow:hidden&quot;&gt;&#39;
+        . $row(&#39;IP address&#39;, &#39;&lt;span style=&quot;font:600 13px ui-monospace,Menlo,monospace&quot;&gt;&#39; . h($ctx[&#39;ip&#39;]) . &#39;&lt;/span&gt;&#39; . $chips)
+        . $row(&#39;Location&#39;, h($place) . ($fl ? &#39; &lt;span style=&quot;font-size:18px;vertical-align:-2px&quot;&gt;&#39; . $fl . &#39;&lt;/span&gt;&#39; : &#39;&#39;)
+            . (isset($g[&#39;zip&#39;]) &amp;&amp; $g[&#39;zip&#39;] !== &#39;&#39; ? &#39;&lt;div style=&quot;color:#64748b;font-size:12px;margin-top:2px&quot;&gt;Postcode area &#39; . h($g[&#39;zip&#39;]) . &#39;&lt;/div&gt;&#39; : &#39;&#39;)
+            . ($map ? &#39;&lt;div style=&quot;margin-top:6px&quot;&gt;&lt;a href=&quot;&#39; . h($map) . &#39;&quot; style=&quot;display:inline-block;font:600 12px -apple-system,Segoe UI,Arial,sans-serif;color:#fff;background:&#39; . h(cfg(&#39;accent&#39;)) . &#39;;padding:5px 11px;border-radius:5px;text-decoration:none&quot;&gt;Open map &amp;rarr;&lt;/a&gt;&#39;
+                . &#39; &lt;span style=&quot;font:11px ui-monospace,Menlo,monospace;color:#94a3b8;margin-left:6px&quot;&gt;&#39; . h(sprintf(&#39;%.4f, %.4f&#39;, $g[&#39;lat&#39;], $g[&#39;lon&#39;])) . &#39;&lt;/span&gt;&lt;/div&gt;&#39; : &#39;&#39;))
+        . $row(&#39;Network&#39;, h($g[&#39;isp&#39;] ?? &#39;?&#39;) . (isset($g[&#39;org&#39;]) &amp;&amp; $g[&#39;org&#39;] !== &#39;&#39; &amp;&amp; $g[&#39;org&#39;] !== ($g[&#39;isp&#39;] ?? &#39;&#39;) ? &#39; &amp;middot; &#39; . h($g[&#39;org&#39;]) : &#39;&#39;)
+            . (isset($g[&#39;as&#39;]) ? &#39;&lt;div style=&quot;color:#64748b;font-size:12px;margin-top:2px&quot;&gt;&#39; . h($g[&#39;as&#39;]) . &#39;&lt;/div&gt;&#39; : &#39;&#39;))
+        . $row(&#39;Timezone&#39;, h($g[&#39;timezone&#39;] ?? &#39;?&#39;))
+        . $row(&#39;Browser&#39;, h($u[&#39;browser&#39;]) . &#39; on &#39; . h($u[&#39;os&#39;]) . &#39; &lt;span style=&quot;color:#64748b&quot;&gt;&amp;middot; &#39; . h($u[&#39;device&#39;]) . &#39;&lt;/span&gt;&#39;)
+        . $row(&#39;Language&#39;, h($ctx[&#39;lang&#39;]))
+        . $row(&#39;User agent&#39;, h($ctx[&#39;ua_raw&#39;]), true)
+        . $row(&#39;Referrer&#39;, h($ctx[&#39;ref&#39;]), true)
+        . &#39;&lt;/table&gt;&lt;/td&gt;&lt;/tr&gt;&#39;
+        // slide telemetry: what the human check saw
+        . &#39;&lt;tr&gt;&lt;td style=&quot;padding-top:22px&quot;&gt;&lt;div style=&quot;font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.09em;text-transform:uppercase;color:#64748b;padding-bottom:8px&quot;&gt;Slide telemetry&lt;/div&gt;&#39;
+        . &#39;&lt;table width=&quot;100%&quot; cellpadding=&quot;0&quot; cellspacing=&quot;0&quot; style=&quot;background:#fff;border:1px solid #e2e8f0;border-radius:8px;border-collapse:separate;overflow:hidden&quot;&gt;&#39;
+        . telemetry_html($ctx[&#39;tele&#39;], $row)
+        . &#39;&lt;/table&gt;&lt;/td&gt;&lt;/tr&gt;&#39;
+        // footer
+        . &#39;&lt;tr&gt;&lt;td style=&quot;padding-top:22px&quot;&gt;&lt;div style=&quot;font:11px/1.6 ui-monospace,Menlo,monospace;color:#94a3b8&quot;&gt;Sent by the contact form at &#39;
+        . h(cfg(&#39;url&#39;)) . &#39;. Reply to this email to answer &#39; . h($v[&#39;name&#39;]) . &#39; directly. Location is a geo-IP estimate.&lt;/div&gt;&lt;/td&gt;&lt;/tr&gt;&#39;
+        . &#39;&lt;/table&gt;&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;&lt;/body&gt;&lt;/html&gt;&#39;;
+
+    $boundary = &#39;hc_&#39; . bin2hex(random_bytes(12));
+    $headers = implode(&quot;\r\n&quot;, [
+        &#39;From: &#39; . mb_encode_mimeheader(cfg(&#39;name&#39;), &#39;UTF-8&#39;) . &#39; &lt;&#39; . cfg(&#39;sender&#39;) . &#39;&gt;&#39;,
+        &#39;Reply-To: &#39; . mb_encode_mimeheader($v[&#39;name&#39;], &#39;UTF-8&#39;) . &#39; &lt;&#39; . $v[&#39;email&#39;] . &#39;&gt;&#39;,
+        &#39;Date: &#39; . $ctx[&#39;when&#39;]-&gt;format(DATE_RFC2822),
+        &#39;MIME-Version: 1.0&#39;,
+        &#39;X-Contact-Form-IP: &#39; . $ctx[&#39;ip&#39;],
+        &#39;Content-Type: multipart/alternative; boundary=&quot;&#39; . $boundary . &#39;&quot;&#39;,
+    ]);
+    $body = &quot;--$boundary\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n&quot;
+        . quoted_printable_encode($text) . &quot;\r\n&quot;
+        . &quot;--$boundary\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n&quot;
+        . quoted_printable_encode($html) . &quot;\r\n--$boundary--\r\n&quot;;
+    return [mb_encode_mimeheader($subject, &#39;UTF-8&#39;), $headers, $body];
+}
+
+function context(): array {
+    return [
+        &#39;ip&#39;     =&gt; client_ip(),
+        &#39;when&#39;   =&gt; new \DateTimeImmutable(&#39;now&#39;, new \DateTimeZone(&#39;Europe/London&#39;)),
+        &#39;ua_raw&#39; =&gt; clean((string)($_SERVER[&#39;HTTP_USER_AGENT&#39;] ?? &#39;&#39;), 400),
+        &#39;lang&#39;   =&gt; clean((string)($_SERVER[&#39;HTTP_ACCEPT_LANGUAGE&#39;] ?? &#39;&#39;), 120) ?: &#39;—&#39;,
+        &#39;ref&#39;    =&gt; clean((string)($_SERVER[&#39;HTTP_REFERER&#39;] ?? &#39;&#39;), 300) ?: &#39;—&#39;,
+    ];
+}
+
+function store(array $v, array $ctx, bool $mailed): void {
+    $rec = [&#39;ts&#39; =&gt; $ctx[&#39;when&#39;]-&gt;format(&#39;c&#39;), &#39;ip&#39; =&gt; $ctx[&#39;ip&#39;], &#39;name&#39; =&gt; $v[&#39;name&#39;], &#39;email&#39; =&gt; $v[&#39;email&#39;],
+            &#39;subject&#39; =&gt; $v[&#39;subject&#39;], &#39;message&#39; =&gt; $v[&#39;message&#39;], &#39;ua&#39; =&gt; $ctx[&#39;ua_raw&#39;],
+            &#39;geo&#39; =&gt; array_intersect_key($ctx[&#39;geo&#39;], array_flip([&#39;city&#39;, &#39;regionName&#39;, &#39;country&#39;, &#39;countryCode&#39;, &#39;zip&#39;, &#39;lat&#39;, &#39;lon&#39;, &#39;isp&#39;, &#39;as&#39;])),
+            &#39;slide&#39; =&gt; array_diff_key($ctx[&#39;tele&#39;] ?? [], array_flip([&#39;speed_profile&#39;, &#39;position_profile&#39;, &#39;peak_speed&#39;])),
+            &#39;mailed&#39; =&gt; $mailed];
+    @file_put_contents(data_dir() . &#39;/submissions.jsonl&#39;, json_encode($rec, JSON_UNESCAPED_UNICODE) . &quot;\n&quot;, FILE_APPEND | LOCK_EX);
+}
+
+/** Full pipeline for a POST. Returns [httpStatus, payload]. */
+function handle(array $post): array {
+    $ip = client_ip();
+    if ($e = slide_check($post))            { return [403, [&#39;ok&#39; =&gt; false, &#39;error&#39; =&gt; $e]]; }
+    if ($e = token_check((string)($post[&#39;token&#39;] ?? &#39;&#39;))) { return [403, [&#39;ok&#39; =&gt; false, &#39;error&#39; =&gt; $e]]; }
+    if ($e = ratelimit($ip, false))         { return [429, [&#39;ok&#39; =&gt; false, &#39;error&#39; =&gt; $e]]; }
+    [$errors, $v] = validate($post);
+    if ($errors)                            { return [422, [&#39;ok&#39; =&gt; false, &#39;fields&#39; =&gt; $errors]]; }
+    if ($e = ratelimit($ip, true))          { return [429, [&#39;ok&#39; =&gt; false, &#39;error&#39; =&gt; $e]]; }
+    token_burn((string)$post[&#39;token&#39;]);
+
+    $ctx = context();
+    $ctx[&#39;geo&#39;] = geo($ip);
+    $ctx[&#39;ua&#39;]  = ua_parse($ctx[&#39;ua_raw&#39;]);
+    $ctx[&#39;tele&#39;] = telemetry($post);
+    [$subject, $headers, $body] = build_email($v, $ctx);
+    $ok = mail(cfg(&#39;recipient&#39;), $subject, $body, $headers, &#39;-f&#39; . cfg(&#39;sender&#39;));
+    store($v, $ctx, $ok);
+    if (!$ok) { return [500, [&#39;ok&#39; =&gt; false, &#39;error&#39; =&gt; &#39;The message could not be handed to the mail system. Please try again later.&#39;]]; }
+    return [200, [&#39;ok&#39; =&gt; true, &#39;message&#39; =&gt; &#39;Thank you, &#39; . $v[&#39;name&#39;] . &#39;. Your message has been sent.&#39;]];
+}
+</code></pre>
+<h3>geo-local.php</h3>
+<p>Shared local lookup (3 Nov 2026). Needs the pure-PHP <code>maxmind-db/reader</code> library vendored as <code>/var/www/shared/contact/maxmind-db/</code> (the <code>src/MaxMind/Db</code> tree of <a href="https://github.com/maxmind/MaxMind-DB-Reader-php">MaxMind-DB-Reader-php</a> v1.12.1, Apache-2.0; no PHP extension required) and the GeoLite2 files under <code>/var/lib/site-visitor-report/geo</code>, which the weekly <code>site-report-geodata</code> script downloads with the MaxMind licence key in <code>/etc/geoip-update.env</code>. The same files serve the daily visitor report, robertpowell.net&#39;s country gate (<code>check_allowed_ip.php</code>) and its tracker (<code>track.php</code>).</p>
+<pre><code class="language-php">&lt;?php
+/* Visitor location from the databases on this box (ROP-341, copied from ropo.uk&#39;s method).
+   No IP ever leaves the server: MaxMind GeoLite2 City + ASN and Apple&#39;s Private Relay egress
+   ranges under /var/lib/site-visitor-report/geo/, refreshed weekly by site-report-geodata.
+   Returns the same field names the old ip-api.com answer had, so callers are unchanged:
+   status country countryCode regionName city zip lat lon timezone isp org as proxy hosting.
+   Differences: no &quot;mobile&quot;; &quot;hosting&quot; is a guess from the network&#39;s name; lat/lon only when
+   GeoLite2 knows a city to within 100 km (otherwise its point is the country centre). */
+
+namespace GeoLocal;
+
+const GEO_DIR = &#39;/var/lib/site-visitor-report/geo&#39;;
+const HOSTING = &#39;/amazon|aws|google|microsoft|azure|digitalocean|ovh|hetzner|linode|akamai|vultr|choopa|&#39;
+    . &#39;constant company|contabo|scaleway|online s\.?a\.?s|alibaba|tencent|huawei cloud|oracle|&#39;
+    . &#39;m247|leaseweb|hostinger|ionos|datacamp|cdn77|cloudflare|fastly|g-core|gcore|colocrossing|&#39;
+    . &#39;quadranet|servers\.com|selectel|timeweb|aeza|pfcloud|stark industries|hostkey|worldstream|&#39;
+    . &#39;netcup|ipxo|zenlayer|interserver|frantech|buyvm|dedipath|serverion|nforce|i3d|limestone|&#39;
+    . &#39;webnx|kamatera|upcloud|hivelocity|psychz|tzulo|hostroyale|ucloud|bytedance|byteplus|&#39;
+    . &#39;cyber ?assets|internet utilities|global connectivity solutions|techoff|unmanaged ltd|&#39;
+    . &#39;flyservers|hosting|datacenter|data center|cloud|vps|server/i&#39;;
+
+spl_autoload_register(function (string $c): void {
+    if (strncmp($c, &#39;MaxMind\\Db\\&#39;, 11) !== 0) { return; }
+    $f = __DIR__ . &#39;/maxmind-db/&#39; . str_replace(&#39;\\&#39;, &#39;/&#39;, substr($c, 11)) . &#39;.php&#39;;
+    if (is_file($f)) { require $f; }
+});
+
+function reader(string $edition): ?\MaxMind\Db\Reader {
+    static $open = [];
+    if (!array_key_exists($edition, $open)) {
+        try { $open[$edition] = new \MaxMind\Db\Reader(GEO_DIR . &quot;/GeoLite2-$edition.mmdb&quot;); }
+        catch (\Throwable $e) { $open[$edition] = null; }
+    }
+    return $open[$edition];
+}
+
+/** Country code only (the cheap call for the country gate and the tracker). Null = lookup unavailable. */
+function country(string $ip): ?string {
+    $r = reader(&#39;City&#39;);
+    if (!$r) { return null; }
+    try { $c = $r-&gt;get($ip); } catch (\Throwable $e) { return null; }
+    return $c[&#39;country&#39;][&#39;iso_code&#39;] ?? &#39;&#39;;
+}
+
+/** Full record in ip-api.com&#39;s shape. [&#39;status&#39; =&gt; &#39;fail&#39;] when the databases are unusable. */
+function lookup(string $ip, bool $relay = true): array {
+    $r = reader(&#39;City&#39;);
+    if (!$r) { return [&#39;status&#39; =&gt; &#39;fail&#39;, &#39;message&#39; =&gt; &#39;GeoLite2-City.mmdb unavailable&#39;]; }
+    try { $c = $r-&gt;get($ip) ?? []; } catch (\Throwable $e) { return [&#39;status&#39; =&gt; &#39;fail&#39;, &#39;message&#39; =&gt; &#39;invalid address&#39;]; }
+    $loc = $c[&#39;location&#39;] ?? [];
+    $city = $c[&#39;city&#39;][&#39;names&#39;][&#39;en&#39;] ?? &#39;&#39;;
+    $g = [
+        &#39;status&#39;      =&gt; &#39;success&#39;,
+        &#39;country&#39;     =&gt; $c[&#39;country&#39;][&#39;names&#39;][&#39;en&#39;] ?? &#39;&#39;,
+        &#39;countryCode&#39; =&gt; $c[&#39;country&#39;][&#39;iso_code&#39;] ?? &#39;&#39;,
+        &#39;regionName&#39;  =&gt; $c[&#39;subdivisions&#39;][0][&#39;names&#39;][&#39;en&#39;] ?? &#39;&#39;,
+        &#39;city&#39;        =&gt; $city,
+        &#39;zip&#39;         =&gt; $c[&#39;postal&#39;][&#39;code&#39;] ?? &#39;&#39;,
+        &#39;timezone&#39;    =&gt; $loc[&#39;time_zone&#39;] ?? &#39;&#39;,
+        &#39;isp&#39; =&gt; &#39;&#39;, &#39;org&#39; =&gt; &#39;&#39;, &#39;as&#39; =&gt; &#39;&#39;, &#39;proxy&#39; =&gt; false, &#39;hosting&#39; =&gt; false,
+    ];
+    if ($city !== &#39;&#39; &amp;&amp; isset($loc[&#39;latitude&#39;], $loc[&#39;longitude&#39;]) &amp;&amp; ($loc[&#39;accuracy_radius&#39;] ?? 9999) &lt;= 100) {
+        $g[&#39;lat&#39;] = $loc[&#39;latitude&#39;]; $g[&#39;lon&#39;] = $loc[&#39;longitude&#39;];
+    }
+    if ($a = reader(&#39;ASN&#39;)) {
+        try { $asn = $a-&gt;get($ip) ?? []; } catch (\Throwable $e) { $asn = []; }
+        $org = $asn[&#39;autonomous_system_organization&#39;] ?? &#39;&#39;;
+        $g[&#39;isp&#39;] = $g[&#39;org&#39;] = $org;
+        if (isset($asn[&#39;autonomous_system_number&#39;])) { $g[&#39;as&#39;] = &#39;AS&#39; . $asn[&#39;autonomous_system_number&#39;] . ($org !== &#39;&#39; ? &quot; $org&quot; : &#39;&#39;); }
+    }
+    $g[&#39;proxy&#39;] = $relay &amp;&amp; private_relay($ip);
+    $g[&#39;hosting&#39;] = $g[&#39;isp&#39;] !== &#39;&#39; &amp;&amp; !$g[&#39;proxy&#39;] &amp;&amp; preg_match(HOSTING, $g[&#39;isp&#39;]) === 1;
+    return $g;
+}
+
+/** Is the address inside one of Apple&#39;s iCloud Private Relay egress ranges? Scans the CSV (one
+    prefix per line) with a cheap textual prefilter, so it costs a few tens of ms; used only where
+    the result is shown to a person (contact form, QR notice), never on ordinary page loads. */
+function private_relay(string $ip): bool {
+    $bin = @inet_pton($ip);
+    if ($bin === false) { return false; }
+    $fh = @fopen(GEO_DIR . &#39;/apple-private-relay.csv&#39;, &#39;rb&#39;);
+    if (!$fh) { return false; }
+    $v6 = strlen($bin) === 16;
+    if ($v6) {
+        $hex = bin2hex($bin);
+        $pre = ltrim(substr($hex, 0, 4), &#39;0&#39;) ?: &#39;0&#39;;     // first hextet as it is written in the file
+        $pre .= &#39;:&#39;;
+    } else {
+        $o = explode(&#39;.&#39;, $ip);
+        $pre = $o[0] . &#39;.&#39; . $o[1] . &#39;.&#39;;
+    }
+    $plen = strlen($pre);
+    $hit = false;
+    while (($ln = fgets($fh)) !== false) {
+        if (strncasecmp($ln, $pre, $plen) !== 0) { continue; }
+        $cidr = strstr($ln, &#39;,&#39;, true);
+        if ($cidr === false || !str_contains($cidr, &#39;/&#39;)) { continue; }
+        [$net, $bits] = explode(&#39;/&#39;, $cidr, 2);
+        $nb = @inet_pton($net);
+        if ($nb === false || strlen($nb) !== strlen($bin)) { continue; }
+        $bits = (int)$bits; $full = intdiv($bits, 8); $rem = $bits % 8;
+        if (substr($bin, 0, $full) !== substr($nb, 0, $full)) { continue; }
+        if ($rem === 0 || ((ord($bin[$full]) ^ ord($nb[$full])) &amp; (0xFF &lt;&lt; (8 - $rem) &amp; 0xFF)) === 0) { $hit = true; break; }
+    }
+    fclose($fh);
+    return $hit;
+}
+
+/** Age in days of the City database, for status lines. Null when missing. */
+function age_days(): ?int {
+    $m = @filemtime(GEO_DIR . &#39;/GeoLite2-City.mmdb&#39;);
+    return $m ? intdiv(time() - $m, 86400) : null;
+}
+</code></pre>
+<h3>page-helpers.php</h3>
+<pre><code class="language-php">&lt;?php
+declare(strict_types=1);
+/* Shared entry logic for a site&#39;s contact.php. Call contact_entry(&#39;&lt;site key&gt;&#39;) and it either
+   answers a POST with JSON and exits, or returns the token for the GET render. */
+require_once __DIR__ . &#39;/contact-lib.php&#39;;
+
+function contact_entry(string $site): string {
+    Contact\boot($site);
+    header(&#39;Cache-Control: no-store&#39;);
+    $method = $_SERVER[&#39;REQUEST_METHOD&#39;] ?? &#39;GET&#39;;
+    if ($method === &#39;POST&#39; &amp;&amp; isset($_POST[&#39;qr&#39;])) {
+        return Contact\token_issue();        // QR reveal: contact.php calls hc_qr_serve_if_requested() next, which answers and exits
+    }
+    if ($method === &#39;POST&#39;) {
+        [$status, $payload] = Contact\handle($_POST);
+        http_response_code($status);
+        header(&#39;Content-Type: application/json; charset=utf-8&#39;);
+        echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if ($method !== &#39;GET&#39; &amp;&amp; $method !== &#39;HEAD&#39;) {
+        http_response_code(405); header(&#39;Allow: GET, HEAD, POST&#39;); exit;
+    }
+    return Contact\token_issue();
+}
+
+function render_fragment(string $file, array $vars): string {
+    extract($vars, EXTR_SKIP);
+    ob_start(); include $file; return (string)ob_get_clean();
+}
+</code></pre>
+<h3>qr-mailto.php</h3>
+<pre><code class="language-php">&lt;?php
+declare(strict_types=1);
+/* One-visit mailto QR for every site&#39;s contact page (shared; call after contact_entry() so Contact\cfg
+   is booted). The page HTML carries NO address: hc_qr_card() emits an empty card, and contact.js then
+   POSTs qr=1&amp;token=&lt;form token&gt;&amp;slide_ms/slide_moves/slide_path (after a slide-to-reveal drag) to /contact.php, which hc_qr_serve_if_requested() answers with JSON
+   {address, svg}. So a scraper that only reads HTML gets nothing and burns nothing; each address is
+   tied to one page token (a repeat fetch with the same token returns the same address).
+   The first reveal of an address emails the owner a notification with the visitor&#39;s sender details and slide
+   telemetry (hc_qr_notify, capped 5/IP/hour), because a mail written in the visitor&#39;s own client carries none.
+   Minting: word-word-word@&lt;site mail domain&gt; (Fastmail catch-all delivers it on all five domains -
+   RCPT-verified 2026-09-05), never issued twice (&lt;data&gt;/qr-issued.txt), logged to &lt;data&gt;/qr-addresses.jsonl.
+   On failure the site&#39;s recipient is emailed (throttled 1/h). Domain = part after @ in the site&#39;s sender. */
+require_once &#39;/var/www/shared/qr/vendor/autoload.php&#39;;
+
+use chillerlan\QRCode\{QRCode, QROptions};
+
+function hc_qr_domain(): string {
+    return function_exists(&#39;Contact\\cfg&#39;) ? substr(Contact\cfg(&#39;sender&#39;), strpos(Contact\cfg(&#39;sender&#39;), &#39;@&#39;) + 1) : &#39;highlyconfidential.co.uk&#39;;
+}
+const HC_QR_WORDS = [
+  &#39;ant&#39;,&#39;ape&#39;,&#39;asp&#39;,&#39;bat&#39;,&#39;bear&#39;,&#39;bee&#39;,&#39;bison&#39;,&#39;boar&#39;,&#39;bull&#39;,&#39;calf&#39;,&#39;camel&#39;,&#39;carp&#39;,&#39;cat&#39;,&#39;clam&#39;,&#39;cobra&#39;,&#39;cod&#39;,&#39;colt&#39;,&#39;cow&#39;,
+  &#39;crab&#39;,&#39;crane&#39;,&#39;crow&#39;,&#39;cub&#39;,&#39;deer&#39;,&#39;dingo&#39;,&#39;doe&#39;,&#39;dog&#39;,&#39;dove&#39;,&#39;drake&#39;,&#39;duck&#39;,&#39;eagle&#39;,&#39;eel&#39;,&#39;egret&#39;,&#39;elk&#39;,&#39;emu&#39;,&#39;ewe&#39;,&#39;fawn&#39;,
+  &#39;finch&#39;,&#39;fly&#39;,&#39;foal&#39;,&#39;fox&#39;,&#39;frog&#39;,&#39;gecko&#39;,&#39;gnat&#39;,&#39;gnu&#39;,&#39;goat&#39;,&#39;goose&#39;,&#39;gull&#39;,&#39;hare&#39;,&#39;hawk&#39;,&#39;hen&#39;,&#39;heron&#39;,&#39;hog&#39;,&#39;horse&#39;,
+  &#39;hound&#39;,&#39;ibex&#39;,&#39;ibis&#39;,&#39;jay&#39;,&#39;kid&#39;,&#39;kite&#39;,&#39;kiwi&#39;,&#39;koala&#39;,&#39;krill&#39;,&#39;lamb&#39;,&#39;lark&#39;,&#39;lemur&#39;,&#39;lion&#39;,&#39;llama&#39;,&#39;loon&#39;,&#39;lynx&#39;,&#39;mare&#39;,
+  &#39;marmot&#39;,&#39;mink&#39;,&#39;mole&#39;,&#39;moose&#39;,&#39;moth&#39;,&#39;mouse&#39;,&#39;mule&#39;,&#39;newt&#39;,&#39;okapi&#39;,&#39;orca&#39;,&#39;otter&#39;,&#39;owl&#39;,&#39;ox&#39;,&#39;panda&#39;,&#39;pig&#39;,&#39;pike&#39;,&#39;pony&#39;,
+  &#39;puffin&#39;,&#39;pug&#39;,&#39;puma&#39;,&#39;quail&#39;,&#39;rabbit&#39;,&#39;ram&#39;,&#39;rat&#39;,&#39;raven&#39;,&#39;rhino&#39;,&#39;robin&#39;,&#39;rook&#39;,&#39;seal&#39;,&#39;shark&#39;,&#39;sheep&#39;,&#39;shrew&#39;,&#39;skunk&#39;,
+  &#39;sloth&#39;,&#39;slug&#39;,&#39;snail&#39;,&#39;snake&#39;,&#39;sole&#39;,&#39;sow&#39;,&#39;squid&#39;,&#39;stag&#39;,&#39;stoat&#39;,&#39;stork&#39;,&#39;swan&#39;,&#39;swift&#39;,&#39;tapir&#39;,&#39;tern&#39;,&#39;tiger&#39;,&#39;toad&#39;,
+  &#39;trout&#39;,&#39;tuna&#39;,&#39;vole&#39;,&#39;wasp&#39;,&#39;whale&#39;,&#39;wolf&#39;,&#39;wombat&#39;,&#39;worm&#39;,&#39;wren&#39;,&#39;yak&#39;,&#39;zebra&#39;,
+];
+
+/** dog-cat-wolf@highlyconfidential.co.uk — three distinct words, CSPRNG-picked, never issued before.
+    Every address ever handed out is written to data/qr-issued.txt (one per line, flock-protected), and a
+    candidate that appears there is thrown away. So an address that has been used to send mail can never
+    come round again — we don&#39;t need to know whether it was used, only that it was issued. 136 words give
+    2,460,240 ordered triples; at ~30 page loads a day that is centuries of supply. */
+function hc_qr_issued_file(): string {
+    $dir = function_exists(&#39;Contact\data_dir&#39;) ? Contact\data_dir() : &#39;/var/www/highlyconfidential.co.uk/data&#39;;
+    return $dir . &#39;/qr-issued.txt&#39;;
+}
+
+function hc_qr_address(): string {
+    $words = HC_QR_WORDS;
+    $file  = hc_qr_issued_file();
+    $fh    = fopen($file, &#39;c+&#39;);
+    if ($fh === false) { throw new RuntimeException(&#39;cannot open &#39; . $file); }
+    flock($fh, LOCK_EX);
+    $issued = [];
+    while (($line = fgets($fh)) !== false) { $issued[trim($line)] = true; }
+    for ($try = 0; $try &lt; 1000; $try++) {
+        $pick = [];
+        while (count($pick) &lt; 3) {
+            $w = $words[random_int(0, count($words) - 1)];
+            if (!in_array($w, $pick, true)) { $pick[] = $w; }
+        }
+        $address = implode(&#39;-&#39;, $pick) . &#39;@&#39; . hc_qr_domain();
+        if (!isset($issued[$address])) {
+            fseek($fh, 0, SEEK_END);
+            fwrite($fh, $address . &quot;\n&quot;);
+            fflush($fh);
+            flock($fh, LOCK_UN); fclose($fh);
+            return $address;
+        }
+    }
+    flock($fh, LOCK_UN); fclose($fh);
+    throw new RuntimeException(&#39;address space exhausted&#39;);
+}
+
+/** Inline SVG (no XML header, dark modules only, fill left to CSS) for a mailto: URL. */
+function hc_qr_svg(string $mailto): string {
+    $opts = new QROptions([
+        &#39;outputType&#39;            =&gt; QRCode::OUTPUT_MARKUP_SVG,
+        &#39;eccLevel&#39;              =&gt; QRCode::ECC_M,
+        &#39;quietzoneSize&#39;         =&gt; 2,
+        &#39;drawLightModules&#39;      =&gt; false,
+        &#39;svgUseFillAttributes&#39;  =&gt; false,
+        &#39;svgAddXmlHeader&#39;       =&gt; false,
+        &#39;outputBase64&#39;          =&gt; false,
+    ]);
+    $svg = (new QRCode($opts))-&gt;render($mailto);
+    // give it a title for screen readers / hover
+    return preg_replace(&#39;/&lt;svg /&#39;, &#39;&lt;svg role=&quot;img&quot; aria-label=&quot;QR code that opens a new email to &#39; . htmlspecialchars($mailto, ENT_QUOTES) . &#39;&quot; &#39;, $svg, 1);
+}
+
+/** Append one line per minted address to &lt;data&gt;/qr-addresses.jsonl: who revealed it and how they slid. */
+function hc_qr_log(string $address, array $ctx = [], bool $notified = false): void {
+    $rec = [
+        &#39;ts&#39;       =&gt; gmdate(&#39;c&#39;),
+        &#39;address&#39;  =&gt; $address,
+        &#39;ip&#39;       =&gt; $ctx[&#39;ip&#39;] ?? (function_exists(&#39;Contact\client_ip&#39;) ? Contact\client_ip() : ($_SERVER[&#39;REMOTE_ADDR&#39;] ?? &#39;&#39;)),
+        &#39;ua&#39;       =&gt; mb_substr((string)($ctx[&#39;ua_raw&#39;] ?? ($_SERVER[&#39;HTTP_USER_AGENT&#39;] ?? &#39;&#39;)), 0, 300),
+        &#39;lang&#39;     =&gt; $ctx[&#39;lang&#39;] ?? &#39;&#39;,
+        &#39;ref&#39;      =&gt; $ctx[&#39;ref&#39;] ?? &#39;&#39;,
+        &#39;geo&#39;      =&gt; array_intersect_key($ctx[&#39;geo&#39;] ?? [], array_flip([&#39;city&#39;, &#39;regionName&#39;, &#39;country&#39;, &#39;countryCode&#39;, &#39;zip&#39;, &#39;lat&#39;, &#39;lon&#39;, &#39;isp&#39;, &#39;as&#39;, &#39;mobile&#39;, &#39;proxy&#39;, &#39;hosting&#39;])),
+        &#39;slide&#39;    =&gt; array_diff_key($ctx[&#39;tele&#39;] ?? [], array_flip([&#39;speed_profile&#39;, &#39;position_profile&#39;, &#39;peak_speed&#39;])),
+        &#39;notified&#39; =&gt; $notified,
+    ];
+    $dir = function_exists(&#39;Contact\data_dir&#39;) ? Contact\data_dir() : &#39;/var/www/highlyconfidential.co.uk/data&#39;;
+    @file_put_contents($dir . &#39;/qr-addresses.jsonl&#39;, json_encode($rec, JSON_UNESCAPED_UNICODE) . &quot;\n&quot;, FILE_APPEND | LOCK_EX);
+}
+
+/** At most 5 reveal notifications per IP per hour; beyond that the address is still minted and logged, just not mailed. */
+function hc_qr_should_notify(string $ip): bool {
+    $dir = function_exists(&#39;Contact\data_dir&#39;) ? Contact\data_dir() : &#39;/var/www/highlyconfidential.co.uk/data&#39;;
+    $lines = @file($dir . &#39;/qr-addresses.jsonl&#39;, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+    $n = 0; $since = time() - 3600;
+    foreach (array_slice($lines, -200) as $l) {
+        $r = json_decode($l, true);
+        if (is_array($r) &amp;&amp; ($r[&#39;ip&#39;] ?? &#39;&#39;) === $ip &amp;&amp; !empty($r[&#39;notified&#39;]) &amp;&amp; strtotime((string)($r[&#39;ts&#39;] ?? &#39;&#39;)) &gt;= $since) { $n++; }
+    }
+    return $n &lt; 5;
+}
+
+/** Email the site owner that an address has been revealed, with the same sender-details and slide-telemetry
+    panels as a form message. A message later arriving at the address (from the visitor&#39;s own mail client)
+    carries none of this, so this notification is the only record of who asked for it. */
+function hc_qr_notify(string $address, array $ctx): bool {
+    $g = $ctx[&#39;geo&#39;]; $u = $ctx[&#39;ua&#39;]; $h = &#39;Contact\h&#39;;
+    $place = implode(&#39;, &#39;, array_filter([$g[&#39;city&#39;] ?? &#39;&#39;, $g[&#39;regionName&#39;] ?? &#39;&#39;, $g[&#39;country&#39;] ?? &#39;&#39;]));
+    $place = $place !== &#39;&#39; ? $place : ($g[&#39;note&#39;] ?? &#39;unknown&#39;);
+    $fl = Contact\flag($g[&#39;countryCode&#39;] ?? &#39;&#39;);
+    $map = isset($g[&#39;lat&#39;], $g[&#39;lon&#39;]) ? sprintf(&#39;https://www.openstreetmap.org/?mlat=%.4f&amp;mlon=%.4f#map=11/%.4f/%.4f&#39;, $g[&#39;lat&#39;], $g[&#39;lon&#39;], $g[&#39;lat&#39;], $g[&#39;lon&#39;]) : &#39;&#39;;
+    $netflags = implode(&#39; &#39;, array_filter([!empty($g[&#39;hosting&#39;]) ? &#39;hosting&#39; : &#39;&#39;, !empty($g[&#39;proxy&#39;]) ? &#39;proxy/VPN&#39; : &#39;&#39;, !empty($g[&#39;mobile&#39;]) ? &#39;mobile&#39; : &#39;&#39;]));
+    $when = $ctx[&#39;when&#39;]-&gt;format(&#39;D j M Y, H:i:s T&#39;);
+    $site = Contact\cfg(&#39;name&#39;); $accent = Contact\cfg(&#39;accent&#39;);
+
+    $subject = &#39;[&#39; . $site . &#39; QR] &#39; . $address;
+    $text = &quot;Address revealed on &quot; . $site . &quot;\n\n&quot;
+        . &quot;Address: $address\n&quot;
+        . &quot;When:    $when\n\n&quot;
+        . &quot;A visitor slid to reveal this one-visit address. Any message that arrives at it was written in their own\n&quot;
+        . &quot;mail client, so it will carry none of the details below. Match it to this notification by the address.\n\n&quot;
+        . &quot;Sender details\n&quot;
+        . &quot;IP address:  {$ctx[&#39;ip&#39;]}\n&quot;
+        . &quot;Location:    $place&quot; . ($fl ? &quot; $fl&quot; : &#39;&#39;) . &quot;\n&quot;
+        . (isset($g[&#39;zip&#39;]) &amp;&amp; $g[&#39;zip&#39;] !== &#39;&#39; ? &quot;Postcode:    {$g[&#39;zip&#39;]}\n&quot; : &#39;&#39;)
+        . ($map ? &quot;Map:         $map\n&quot; : &#39;&#39;)
+        . &quot;Network:     &quot; . ($g[&#39;isp&#39;] ?? &#39;?&#39;) . (isset($g[&#39;as&#39;]) ? &quot; ({$g[&#39;as&#39;]})&quot; : &#39;&#39;) . ($netflags ? &quot; [$netflags]&quot; : &#39;&#39;) . &quot;\n&quot;
+        . &quot;Timezone:    &quot; . ($g[&#39;timezone&#39;] ?? &#39;?&#39;) . &quot;\n&quot;
+        . &quot;Browser:     {$u[&#39;browser&#39;]} on {$u[&#39;os&#39;]} ({$u[&#39;device&#39;]})\n&quot;
+        . &quot;Language:    {$ctx[&#39;lang&#39;]}\n&quot;
+        . &quot;User agent:  {$ctx[&#39;ua_raw&#39;]}\n&quot;
+        . &quot;Referrer:    {$ctx[&#39;ref&#39;]}\n\n&quot;
+        . Contact\telemetry_text($ctx[&#39;tele&#39;]);
+
+    $row = fn(string $k, string $val, bool $mono = false) =&gt;
+        &#39;&lt;tr&gt;&lt;td style=&quot;padding:7px 12px;border-bottom:1px solid #e2e8f0;font:600 11px/1.4 ui-monospace,Menlo,monospace;&#39;
+        . &#39;letter-spacing:.06em;text-transform:uppercase;color:#64748b;white-space:nowrap;vertical-align:top;width:110px&quot;&gt;&#39; . $h($k) . &#39;&lt;/td&gt;&#39;
+        . &#39;&lt;td style=&quot;padding:7px 12px;border-bottom:1px solid #e2e8f0;font:&#39; . ($mono ? &#39;12px ui-monospace,Menlo,monospace&#39; : &#39;14px -apple-system,Segoe UI,Arial,sans-serif&#39;)
+        . &#39;;color:#0f172a;vertical-align:top;word-break:break-word&quot;&gt;&#39; . $val . &#39;&lt;/td&gt;&lt;/tr&gt;&#39;;
+    $chip = fn(string $t, string $bg) =&gt; &#39;&lt;span style=&quot;display:inline-block;font:600 10px/1.6 ui-monospace,Menlo,monospace;color:#fff;background:&#39;
+        . $bg . &#39;;padding:1px 7px;border-radius:3px;margin-left:6px;letter-spacing:.04em&quot;&gt;&#39; . $h($t) . &#39;&lt;/span&gt;&#39;;
+    $chips = (!empty($g[&#39;hosting&#39;]) ? $chip(&#39;hosting&#39;, &#39;#b3541f&#39;) : &#39;&#39;) . (!empty($g[&#39;proxy&#39;]) ? $chip(&#39;proxy / vpn&#39;, &#39;#7c3aed&#39;) : &#39;&#39;) . (!empty($g[&#39;mobile&#39;]) ? $chip(&#39;mobile&#39;, &#39;#26304d&#39;) : &#39;&#39;);
+    $panel = fn(string $title, string $rows) =&gt; &#39;&lt;tr&gt;&lt;td style=&quot;padding-top:22px&quot;&gt;&lt;div style=&quot;font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.09em;text-transform:uppercase;color:#64748b;padding-bottom:8px&quot;&gt;&#39; . $title . &#39;&lt;/div&gt;&#39;
+        . &#39;&lt;table width=&quot;100%&quot; cellpadding=&quot;0&quot; cellspacing=&quot;0&quot; style=&quot;background:#fff;border:1px solid #e2e8f0;border-radius:8px;border-collapse:separate;overflow:hidden&quot;&gt;&#39; . $rows . &#39;&lt;/table&gt;&lt;/td&gt;&lt;/tr&gt;&#39;;
+
+    $html = &#39;&lt;!doctype html&gt;&lt;html&gt;&lt;body style=&quot;margin:0;padding:0;background:#f1f5f9&quot;&gt;&#39;
+        . &#39;&lt;table width=&quot;100%&quot; cellpadding=&quot;0&quot; cellspacing=&quot;0&quot; style=&quot;background:#f1f5f9;padding:28px 12px&quot;&gt;&lt;tr&gt;&lt;td align=&quot;center&quot;&gt;&#39;
+        . &#39;&lt;table width=&quot;620&quot; cellpadding=&quot;0&quot; cellspacing=&quot;0&quot; style=&quot;max-width:620px;width:100%&quot;&gt;&#39;
+        . &#39;&lt;tr&gt;&lt;td style=&quot;padding:0 0 18px&quot;&gt;&lt;table cellpadding=&quot;0&quot; cellspacing=&quot;0&quot;&gt;&lt;tr&gt;&#39;
+        . &#39;&lt;td style=&quot;padding-right:12px&quot;&gt;&#39; . (Contact\cfg(&#39;logo&#39;) !== &#39;&#39;
+            ? &#39;&lt;img src=&quot;&#39; . $h(Contact\cfg(&#39;logo&#39;)) . &#39;&quot; width=&quot;40&quot; height=&quot;40&quot; alt=&quot;&quot; style=&quot;display:block;border-radius:10px&quot;&gt;&#39;
+            : &#39;&lt;div style=&quot;width:40px;height:40px;border-radius:10px;background:&#39; . $h($accent) . &#39;;color:#fff;font:700 20px/40px -apple-system,Segoe UI,Arial,sans-serif;text-align:center&quot;&gt;&#39; . $h(strtoupper(substr($site, 0, 1))) . &#39;&lt;/div&gt;&#39;) . &#39;&lt;/td&gt;&#39;
+        . &#39;&lt;td&gt;&lt;div style=&quot;font:700 19px/1.2 -apple-system,Segoe UI,Arial,sans-serif;color:#0f172a;letter-spacing:-.02em&quot;&gt;Address revealed&lt;/div&gt;&#39;
+        . &#39;&lt;div style=&quot;font:13px -apple-system,Segoe UI,Arial,sans-serif;color:#64748b;margin-top:2px&quot;&gt;on &#39; . $h($site) . &#39; &amp;middot; &#39; . $h($when) . &#39;&lt;/div&gt;&lt;/td&gt;&#39;
+        . &#39;&lt;/tr&gt;&lt;/table&gt;&lt;/td&gt;&lt;/tr&gt;&#39;
+        // the address card
+        . &#39;&lt;tr&gt;&lt;td&gt;&lt;table width=&quot;100%&quot; cellpadding=&quot;0&quot; cellspacing=&quot;0&quot; style=&quot;background:#fff;border:1px solid #e2e8f0;border-left:4px solid &#39; . $h($accent) . &#39;;border-radius:8px&quot;&gt;&#39;
+        . &#39;&lt;tr&gt;&lt;td style=&quot;padding:18px 20px 6px&quot;&gt;&lt;div style=&quot;font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.09em;text-transform:uppercase;color:#64748b&quot;&gt;One-visit address&lt;/div&gt;&#39;
+        . &#39;&lt;div style=&quot;font:600 18px/1.4 ui-monospace,Menlo,monospace;color:#0f172a;margin-top:6px;word-break:break-all&quot;&gt;&#39; . $h($address) . &#39;&lt;/div&gt;&lt;/td&gt;&lt;/tr&gt;&#39;
+        . &#39;&lt;tr&gt;&lt;td style=&quot;padding:6px 20px 18px&quot;&gt;&lt;div style=&quot;font:14px/1.6 -apple-system,Segoe UI,Arial,sans-serif;color:#334155&quot;&gt;A visitor slid to reveal this address. Any message that arrives at it was written in their own mail client and carries none of the details below. Match it to this notification by the address.&lt;/div&gt;&lt;/td&gt;&lt;/tr&gt;&#39;
+        . &#39;&lt;/table&gt;&lt;/td&gt;&lt;/tr&gt;&#39;
+        . $panel(&#39;Sender details&#39;,
+            $row(&#39;IP address&#39;, &#39;&lt;span style=&quot;font:600 13px ui-monospace,Menlo,monospace&quot;&gt;&#39; . $h($ctx[&#39;ip&#39;]) . &#39;&lt;/span&gt;&#39; . $chips)
+            . $row(&#39;Location&#39;, $h($place) . ($fl ? &#39; &lt;span style=&quot;font-size:18px;vertical-align:-2px&quot;&gt;&#39; . $fl . &#39;&lt;/span&gt;&#39; : &#39;&#39;)
+                . (isset($g[&#39;zip&#39;]) &amp;&amp; $g[&#39;zip&#39;] !== &#39;&#39; ? &#39;&lt;div style=&quot;color:#64748b;font-size:12px;margin-top:2px&quot;&gt;Postcode area &#39; . $h($g[&#39;zip&#39;]) . &#39;&lt;/div&gt;&#39; : &#39;&#39;)
+                . ($map ? &#39;&lt;div style=&quot;margin-top:6px&quot;&gt;&lt;a href=&quot;&#39; . $h($map) . &#39;&quot; style=&quot;display:inline-block;font:600 12px -apple-system,Segoe UI,Arial,sans-serif;color:#fff;background:&#39; . $h($accent) . &#39;;padding:5px 11px;border-radius:5px;text-decoration:none&quot;&gt;Open map &amp;rarr;&lt;/a&gt;&#39;
+                    . &#39; &lt;span style=&quot;font:11px ui-monospace,Menlo,monospace;color:#94a3b8;margin-left:6px&quot;&gt;&#39; . $h(sprintf(&#39;%.4f, %.4f&#39;, $g[&#39;lat&#39;], $g[&#39;lon&#39;])) . &#39;&lt;/span&gt;&lt;/div&gt;&#39; : &#39;&#39;))
+            . $row(&#39;Network&#39;, $h($g[&#39;isp&#39;] ?? &#39;?&#39;) . (isset($g[&#39;org&#39;]) &amp;&amp; $g[&#39;org&#39;] !== &#39;&#39; &amp;&amp; $g[&#39;org&#39;] !== ($g[&#39;isp&#39;] ?? &#39;&#39;) ? &#39; &amp;middot; &#39; . $h($g[&#39;org&#39;]) : &#39;&#39;)
+                . (isset($g[&#39;as&#39;]) ? &#39;&lt;div style=&quot;color:#64748b;font-size:12px;margin-top:2px&quot;&gt;&#39; . $h($g[&#39;as&#39;]) . &#39;&lt;/div&gt;&#39; : &#39;&#39;))
+            . $row(&#39;Timezone&#39;, $h($g[&#39;timezone&#39;] ?? &#39;?&#39;))
+            . $row(&#39;Browser&#39;, $h($u[&#39;browser&#39;]) . &#39; on &#39; . $h($u[&#39;os&#39;]) . &#39; &lt;span style=&quot;color:#64748b&quot;&gt;&amp;middot; &#39; . $h($u[&#39;device&#39;]) . &#39;&lt;/span&gt;&#39;)
+            . $row(&#39;Language&#39;, $h($ctx[&#39;lang&#39;]))
+            . $row(&#39;User agent&#39;, $h($ctx[&#39;ua_raw&#39;]), true)
+            . $row(&#39;Referrer&#39;, $h($ctx[&#39;ref&#39;]), true))
+        . $panel(&#39;Slide telemetry&#39;, Contact\telemetry_html($ctx[&#39;tele&#39;], $row))
+        . &#39;&lt;tr&gt;&lt;td style=&quot;padding-top:22px&quot;&gt;&lt;div style=&quot;font:11px/1.6 ui-monospace,Menlo,monospace;color:#94a3b8&quot;&gt;Sent by the QR reveal on &#39; . $h(Contact\cfg(&#39;url&#39;)) . &#39;/contact.php. Location is a geo-IP estimate. The address is never issued again.&lt;/div&gt;&lt;/td&gt;&lt;/tr&gt;&#39;
+        . &#39;&lt;/table&gt;&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;&lt;/body&gt;&lt;/html&gt;&#39;;
+
+    $boundary = &#39;qr_&#39; . bin2hex(random_bytes(12));
+    $headers = implode(&quot;\r\n&quot;, [
+        &#39;From: &#39; . mb_encode_mimeheader($site, &#39;UTF-8&#39;) . &#39; &lt;&#39; . Contact\cfg(&#39;sender&#39;) . &#39;&gt;&#39;,
+        &#39;Date: &#39; . $ctx[&#39;when&#39;]-&gt;format(DATE_RFC2822),
+        &#39;MIME-Version: 1.0&#39;,
+        &#39;X-Contact-Form-IP: &#39; . $ctx[&#39;ip&#39;],
+        &#39;X-QR-Address: &#39; . $address,
+        &#39;Content-Type: multipart/alternative; boundary=&quot;&#39; . $boundary . &#39;&quot;&#39;,
+    ]);
+    $body = &quot;--$boundary\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n&quot;
+        . quoted_printable_encode($text) . &quot;\r\n&quot;
+        . &quot;--$boundary\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n&quot;
+        . quoted_printable_encode($html) . &quot;\r\n--$boundary--\r\n&quot;;
+    return (bool)@mail(Contact\cfg(&#39;recipient&#39;), mb_encode_mimeheader($subject, &#39;UTF-8&#39;), $body, $headers, &#39;-f&#39; . Contact\cfg(&#39;sender&#39;));
+}
+
+/** Verify a page token&#39;s signature and age (NOT its 4-second minimum and NOT single-use: the QR fetch
+    happens the instant the page loads and must not spend the form&#39;s token). Returns the nonce or null. */
+function hc_qr_token_nonce(string $tok): ?string {
+    $p = explode(&#39;.&#39;, $tok);
+    if (count($p) !== 3 || !ctype_digit($p[0]) || !ctype_xdigit($p[1]) || !ctype_xdigit($p[2])) { return null; }
+    [$ts, $nonce, $mac] = $p;
+    if (!hash_equals(hash_hmac(&#39;sha256&#39;, &quot;$ts|$nonce&quot;, Contact\secret()), $mac)) { return null; }
+    $age = time() - (int)$ts;
+    if ($age &lt; -60 || $age &gt; Contact\TOKEN_MAX_AGE) { return null; }
+    return $nonce;
+}
+
+/** One address per page token: the first call mints and remembers it, later calls return the same one. */
+function hc_qr_address_for(string $nonce, array $req): string {
+    $dir = (function_exists(&#39;Contact\data_dir&#39;) ? Contact\data_dir() : &#39;/var/www/highlyconfidential.co.uk/data&#39;) . &#39;/qr-tokens&#39;;
+    if (!is_dir($dir)) { @mkdir($dir, 0700); }
+    $f = $dir . &#39;/&#39; . $nonce;
+    $known = @file_get_contents($f);
+    if (is_string($known) &amp;&amp; $known !== &#39;&#39;) { return trim($known); }
+    $address = hc_qr_address();
+    @file_put_contents($f, $address, LOCK_EX);
+    // first reveal of this address: capture who revealed it, log it, and tell the owner
+    $ctx = Contact\context();
+    $ctx[&#39;geo&#39;]  = Contact\geo($ctx[&#39;ip&#39;]);
+    $ctx[&#39;ua&#39;]   = Contact\ua_parse($ctx[&#39;ua_raw&#39;]);
+    $ctx[&#39;tele&#39;] = Contact\telemetry($req);
+    $notified = hc_qr_should_notify($ctx[&#39;ip&#39;]) ? hc_qr_notify($address, $ctx) : false;
+    hc_qr_log($address, $ctx, $notified);
+    if (random_int(1, 20) === 1) {                       // prune spent entries now and then
+        foreach (glob($dir . &#39;/*&#39;) ?: [] as $g) { if (@filemtime($g) &lt; time() - Contact\TOKEN_MAX_AGE - 60) { @unlink($g); } }
+    }
+    return $address;
+}
+
+/** Call right after contact_entry(). On a GET or POST carrying qr=1&amp;token=...&amp;slide_* it answers JSON and exits; otherwise no-op. */
+function hc_qr_serve_if_requested(): void {
+    $method = $_SERVER[&#39;REQUEST_METHOD&#39;] ?? &#39;GET&#39;;
+    $req = $method === &#39;POST&#39; ? $_POST : ($method === &#39;GET&#39; ? $_GET : []);
+    if (!isset($req[&#39;qr&#39;])) { return; }
+    header(&#39;Content-Type: application/json; charset=utf-8&#39;);
+    header(&#39;Cache-Control: no-store&#39;);
+    $nonce = hc_qr_token_nonce((string)($req[&#39;token&#39;] ?? &#39;&#39;));
+    if ($nonce === null) { http_response_code(403); echo &#39;{&quot;ok&quot;:false}&#39;; exit; }
+    // the reveal must look like a slide, same rules as the form (duration window + pointer moves)
+    if (Contact\slide_check($req) !== null) { http_response_code(403); echo &#39;{&quot;ok&quot;:false,&quot;error&quot;:&quot;slide&quot;}&#39;; exit; }
+    try {
+        $address = hc_qr_address_for($nonce, $req);
+    } catch (Throwable $err) {
+        hc_qr_alert($err);
+        http_response_code(503); echo &#39;{&quot;ok&quot;:false}&#39;; exit;
+    }
+    echo json_encode([&#39;ok&#39; =&gt; true, &#39;address&#39; =&gt; $address, &#39;svg&#39; =&gt; hc_qr_svg(&#39;mailto:&#39; . $address)], JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+/** Email RP when address generation fails. Throttled to one alert per hour via a marker file so a burst
+    of page loads sends one message, not hundreds. Uses the site&#39;s own sender (server@) and recipient. */
+function hc_qr_alert(Throwable $err): void {
+    $dir    = function_exists(&#39;Contact\data_dir&#39;) ? Contact\data_dir() : &#39;/var/www/highlyconfidential.co.uk/data&#39;;
+    $marker = $dir . &#39;/qr-alert.sent&#39;;
+    $last   = @filemtime($marker);
+    if ($last !== false &amp;&amp; time() - $last &lt; 3600) { return; }
+    @touch($marker);
+    $to     = function_exists(&#39;Contact\cfg&#39;) ? Contact\cfg(&#39;recipient&#39;) : &#39;robert@highlyconfidential.co.uk&#39;;
+    $from   = function_exists(&#39;Contact\cfg&#39;) ? Contact\cfg(&#39;sender&#39;)    : &#39;server@highlyconfidential.co.uk&#39;;
+    $issued = @count(file(hc_qr_issued_file(), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
+    $when   = gmdate(&#39;D, d M Y H:i:s&#39;) . &#39; UTC&#39;;
+    $subject = &#39;[&#39; . hc_qr_domain() . &#39;] Contact page QR address FAILED&#39;;
+    $body = &quot;The contact page could not create a one-visit email address.\n\n&quot;
+          . &quot;When:    {$when}\n&quot;
+          . &quot;Error:   &quot; . $err-&gt;getMessage() . &quot;\n&quot;
+          . &quot;Issued:  {$issued} addresses so far (data/qr-issued.txt)\n&quot;
+          . &quot;Page:    &quot; . (function_exists(&#39;Contact\\cfg&#39;) ? Contact\cfg(&#39;url&#39;) : &#39;https://highlyconfidential.co.uk&#39;) . &quot;/contact.php\n\n&quot;
+          . &quot;The page still loaded, but without the QR card. Visitors can still use the form.\n&quot;
+          . &quot;This alert is sent at most once an hour while the fault persists.\n&quot;;
+    $headers = implode(&quot;\r\n&quot;, [
+        &#39;From: &#39; . hc_qr_domain() . &#39; &lt;&#39; . $from . &#39;&gt;&#39;,
+        &#39;Reply-To: &#39; . $from,
+        &#39;MIME-Version: 1.0&#39;,
+        &#39;Content-Type: text/plain; charset=UTF-8&#39;,
+        &#39;X-Auto-Response-Suppress: All&#39;,
+    ]);
+    @mail($to, $subject, $body, $headers, &#39;-f&#39; . $from);
+    error_log(&#39;qr-mailto: address generation failed: &#39; . $err-&gt;getMessage());
+}
+
+/** The card shell. Contains no address; the visitor slides to reveal, then contact.js fetches one. */
+function hc_qr_card(): string {
+    return &lt;&lt;&lt;HTML
+&lt;style&gt;
+  .qrc { margin-top:1.25rem; background:var(--cf-card,var(--card,#fff)); border:1px solid var(--cf-line,var(--line,#cbd5e1)); border-radius:14px; padding:1.5rem;
+         display:grid; grid-template-columns:168px 1fr; gap:1.25rem; align-items:center; color:var(--cf-fg,var(--fg,#0f172a)); text-align:left; }
+  .qrc .qr { background:#fff; border-radius:10px; padding:.5rem; border:1px solid #e2e8f0; aspect-ratio:1; }
+  .qrc .qr svg { display:block; width:100%; height:auto; animation:qr-in .35s ease; }
+  .qrc .qr svg path { fill:#0f172a; }
+  .qrc .qr .wait { display:block; width:100%; aspect-ratio:1; border-radius:6px; background:repeating-linear-gradient(45deg,#f1f5f9 0 8px,#e2e8f0 8px 16px); }
+  @keyframes qr-in { from { opacity:0; transform:scale(.92); } to { opacity:1; transform:none; } }
+  .qrc h2 { font-size:1.05rem; font-weight:600; margin:0 0 .35rem; letter-spacing:-.01em; line-height:1.3; }
+  .qrc p { margin:0 0 .6rem; font-size:.92rem; color:var(--cf-muted,var(--muted,#64748b)); line-height:1.5; }
+  .qrc p:last-child { margin-bottom:0; }
+  .qrc .addr { display:inline-block; font-family:ui-monospace,&quot;SF Mono&quot;,Menlo,Consolas,&quot;Liberation Mono&quot;,monospace; font-size:.95rem;
+               color:var(--cf-fg,var(--fg,#0f172a)); text-decoration:none; background:var(--cf-field,var(--field,var(--bg,#fff))); border:1px solid var(--cf-line,var(--line,#cbd5e1));
+               border-radius:8px; padding:.4rem .7rem; word-break:break-all; animation:qr-in .35s ease; }
+  .qrc .addr b { font-weight:600; }
+  .qrc .addr:hover { border-color:var(--cf-accent,var(--accent,#0f172a)); color:var(--cf-fg,var(--fg,#0f172a)); }
+  .qrc .after { display:none; }
+  .qrc.shown .after { display:block; }
+  .qrc.shown .before, .qrc.shown .rv, .qrc.shown .rvk { display:none; }
+  .qrc.off { display:none; }
+  .qrc .rv { position:relative; height:48px; border-radius:24px; background:var(--cf-track,var(--track,#e2e8f0)); border:1px solid var(--cf-line,var(--line,#cbd5e1));
+             user-select:none; -webkit-user-select:none; touch-action:pan-y; overflow:hidden; margin-top:.4rem; }
+  .qrc .rv .fill { position:absolute; inset:0; width:0; background:var(--cf-accent,var(--accent,#0f172a)); opacity:.14; transition:width .05s linear; }
+  .qrc .rv .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:.5rem; font-weight:600; font-size:.9rem;
+                   letter-spacing:.02em; color:var(--cf-muted,var(--muted,#64748b)); pointer-events:none; transition:opacity .2s; }
+  .qrc .rv .hint .chev { display:inline-block; animation:cf-nudge 1.4s ease-in-out infinite; }
+  .qrc .rv .knob { position:absolute; top:3px; left:3px; width:40px; height:40px; border-radius:50%; background:var(--cf-knob,var(--knob,var(--cf-accent,var(--accent,#0f172a))));
+                   color:var(--cf-knobfg,var(--knobfg,#fff)); display:grid; place-items:center; cursor:grab; box-shadow:0 2px 8px rgba(0,0,0,.25); touch-action:none; outline:none; transition:transform .05s linear; }
+  .qrc .rv .knob:focus-visible { box-shadow:0 0 0 3px color-mix(in srgb, var(--cf-accent,var(--accent,#0f172a)) 40%, transparent), 0 2px 8px rgba(0,0,0,.25); }
+  .qrc .rv .knob svg { width:20px; height:20px; }
+  .qrc .rv.dragging .knob { cursor:grabbing; transition:none; }
+  .qrc .rv.dragging .hint { opacity:.35; }
+  .qrc .rv.busy .hint { opacity:1; color:var(--cf-fg,var(--fg,#0f172a)); }
+  .qrc .rv.busy .hint .chev { display:none; }
+  .qrc .rvk { font-size:.78rem; color:var(--cf-muted,var(--muted,#64748b)); margin:.4rem 0 0; }
+  @media (max-width: 520px) { .qrc { grid-template-columns:1fr; text-align:center; } .qrc .qr { width:168px; margin:0 auto; } }
+&lt;/style&gt;
+&lt;section class=&quot;qrc&quot; id=&quot;qrc&quot; aria-labelledby=&quot;qrh&quot;&gt;
+  &lt;div class=&quot;qr&quot; id=&quot;qrbox&quot;&gt;&lt;span class=&quot;wait&quot; aria-hidden=&quot;true&quot;&gt;&lt;/span&gt;&lt;/div&gt;
+  &lt;div&gt;
+    &lt;h2 id=&quot;qrh&quot;&gt;Or scan to email from your phone&lt;/h2&gt;
+    &lt;p&gt;This email address is unique to you. Slide to reveal it, then scan the code or tap the address and your mail app opens with it filled in.&lt;/p&gt;
+    &lt;div class=&quot;rv&quot; id=&quot;rv&quot; aria-label=&quot;Slide to reveal&quot;&gt;
+      &lt;div class=&quot;fill&quot;&gt;&lt;/div&gt;
+      &lt;div class=&quot;hint&quot;&gt;&lt;span class=&quot;txt&quot;&gt;Slide to reveal&lt;/span&gt;&lt;span class=&quot;chev&quot;&gt;&amp;rsaquo;&amp;rsaquo;&lt;/span&gt;&lt;/div&gt;
+      &lt;div class=&quot;knob&quot; id=&quot;rvknob&quot; role=&quot;button&quot; tabindex=&quot;0&quot; aria-describedby=&quot;rvhint&quot; aria-label=&quot;Slide to reveal the address. Drag to the right, or hold Space.&quot;&gt;
+        &lt;svg viewBox=&quot;0 0 24 24&quot; aria-hidden=&quot;true&quot; fill=&quot;none&quot; stroke=&quot;currentColor&quot; stroke-width=&quot;2.2&quot; stroke-linecap=&quot;round&quot; stroke-linejoin=&quot;round&quot;&gt;
+          &lt;rect x=&quot;3&quot; y=&quot;3&quot; width=&quot;7&quot; height=&quot;7&quot; rx=&quot;1.5&quot;/&gt;&lt;rect x=&quot;14&quot; y=&quot;3&quot; width=&quot;7&quot; height=&quot;7&quot; rx=&quot;1.5&quot;/&gt;&lt;rect x=&quot;3&quot; y=&quot;14&quot; width=&quot;7&quot; height=&quot;7&quot; rx=&quot;1.5&quot;/&gt;
+          &lt;path d=&quot;M14 14h3v3M21 14v0M14 21h3M21 18v3&quot;/&gt;
+        &lt;/svg&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+    &lt;p class=&quot;rvk&quot; id=&quot;rvhint&quot;&gt;Keyboard: focus the knob and hold &lt;kbd&gt;Space&lt;/kbd&gt;.&lt;/p&gt;
+    &lt;p class=&quot;after&quot;&gt;&lt;a class=&quot;addr&quot; id=&quot;qraddr&quot; href=&quot;#&quot; rel=&quot;nofollow&quot;&gt;&amp;#8230;&lt;/a&gt;&lt;/p&gt;
+    &lt;p class=&quot;after&quot;&gt;Reload the page and you get a different one.&lt;/p&gt;
+    &lt;noscript&gt;&lt;p&gt;Turn on JavaScript to reveal the address.&lt;/p&gt;&lt;/noscript&gt;
+  &lt;/div&gt;
+&lt;/section&gt;
+HTML;
+}
+</code></pre>
+<h3>form-fragment.php</h3>
+<pre><code class="language-php">&lt;?php /* Contact form fragment. Needs $token and $privacy_url. Colours come from CSS vars set by the page:
+   --cf-fg --cf-muted --cf-line --cf-card --cf-field --cf-accent --cf-ok --cf-bad --cf-track --cf-knob --cf-knobfg */ ?&gt;
+&lt;style&gt;
+  .cf { background:var(--cf-card,#fff); border:1px solid var(--cf-line,#cbd5e1); border-radius:14px; padding:1.5rem; color:var(--cf-fg,#0f172a); font-size:1rem; line-height:1.5; text-align:left; }
+  .cf label { display:block; font-size:.8rem; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--cf-muted,#64748b); margin:0 0 .35rem; }
+  .cf .f { margin-bottom:1.1rem; position:relative; }
+  .cf .cipher { position:absolute; display:flex; align-items:center; pointer-events:none; overflow:hidden;
+    white-space:pre; box-sizing:border-box; color:var(--cf-fg,#0f172a); font-variant-ligatures:none; }
+  .cf .cipher .on { color:var(--cf-cipher,#d97706); text-shadow:0 0 6px var(--cf-cipher-glow,rgba(217,119,6,.35)); }
+  @media (prefers-color-scheme: dark) { .cf .cipher .on { color:var(--cf-cipher-dark,#33ff33); text-shadow:0 0 6px var(--cf-cipher-dark-glow,rgba(51,255,51,.45)); } }
+  :root[data-theme=&quot;dark&quot;] .cf .cipher .on { color:var(--cf-cipher-dark,#33ff33); text-shadow:0 0 6px var(--cf-cipher-dark-glow,rgba(51,255,51,.45)); }
+  :root[data-theme=&quot;light&quot;] .cf .cipher .on { color:var(--cf-cipher,#d97706); text-shadow:0 0 6px var(--cf-cipher-glow,rgba(217,119,6,.35)); }
+  .cf .cipher .t { display:inline; white-space:inherit; }
+  .cf .cipher.multi { display:block; white-space:pre-wrap; word-wrap:break-word; overflow-wrap:anywhere; }
+  .cf textarea.ciphered { color:transparent !important; caret-color:transparent; }
+  .cf input.ciphered { color:transparent !important; caret-color:transparent; }
+  .cf input, .cf textarea { width:100%; font:inherit; font-family:ui-monospace,&quot;SF Mono&quot;,Menlo,Consolas,&quot;Liberation Mono&quot;,monospace; font-size:.95rem; color:var(--cf-fg,#0f172a); background:var(--cf-field,#fff); border:1px solid var(--cf-line,#cbd5e1);
+    border-radius:8px; padding:.65rem .8rem; outline:none; transition:border-color .15s, box-shadow .15s; box-sizing:border-box; }
+  .cf input:focus, .cf textarea:focus { border-color:var(--cf-accent,#0f172a); box-shadow:0 0 0 3px color-mix(in srgb, var(--cf-accent,#0f172a) 18%, transparent); }
+  .cf textarea { min-height:9rem; resize:vertical; }
+  .cf .err { color:var(--cf-bad,#b91c1c); font-size:.85rem; margin:.3rem 0 0; min-height:1em; }
+  .cf .hp { position:absolute; left:-10000px; top:auto; width:1px; height:1px; overflow:hidden; }
+  .cf .privacy-note { font-size:.8rem; color:var(--cf-muted,#64748b); margin:0 0 1rem; }
+  .cf .privacy-note a { color:var(--cf-fg,#0f172a); }
+  .cf .slide { position:relative; height:56px; border-radius:28px; background:var(--cf-track,#e2e8f0); border:1px solid var(--cf-line,#cbd5e1);
+    user-select:none; -webkit-user-select:none; touch-action:pan-y; overflow:hidden; margin-top:.5rem; }
+  .cf .slide .fill { position:absolute; inset:0; width:0; background:var(--cf-accent,#0f172a); opacity:.14; transition:width .05s linear; }
+  .cf .slide .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:.5rem;
+    font-weight:600; letter-spacing:.02em; color:var(--cf-muted,#64748b); pointer-events:none; transition:opacity .2s; }
+  .cf .slide .hint .chev { display:inline-block; animation:cf-nudge 1.4s ease-in-out infinite; }
+  @keyframes cf-nudge { 0%,100% { transform:translateX(0); opacity:.5 } 50% { transform:translateX(6px); opacity:1 } }
+  .cf .slide .knob { position:absolute; top:3px; left:3px; width:48px; height:48px; border-radius:50%; background:var(--cf-knob,var(--cf-accent,#0f172a));
+    color:var(--cf-knobfg,#fff); display:grid; place-items:center; cursor:grab; box-shadow:0 2px 8px rgba(0,0,0,.25);
+    touch-action:none; outline:none; transition:transform .05s linear; }
+  .cf .slide .knob:focus-visible { box-shadow:0 0 0 3px color-mix(in srgb, var(--cf-accent,#0f172a) 40%, transparent), 0 2px 8px rgba(0,0,0,.25); }
+  .cf .slide.dragging .knob { cursor:grabbing; transition:none; }
+  .cf .slide.dragging .hint { opacity:.35; }
+  .cf .slide.done .knob { cursor:default; }
+  .cf .slide.done .hint, .cf .slide.busy .hint { opacity:1; color:var(--cf-fg,#0f172a); }
+  .cf .slide.done .hint .chev, .cf .slide.busy .hint .chev { display:none; }
+  .cf .slide.locked { pointer-events:none; opacity:.6; }
+  .cf .knob svg { width:22px; height:22px; }
+  .cf .knob .shackle { transition:transform .25s ease; transform-origin:20px 50%; }
+  .cf .slide.done .knob .shackle { transform:translateY(-3px) rotate(-30deg); }
+  .cf .kbd { font-size:.78rem; color:var(--cf-muted,#64748b); margin:.5rem 0 0; }
+  .cf .status { margin-top:1rem; padding:.9rem 1rem; border-radius:10px; font-size:.95rem; display:none; }
+  .cf .status.ok  { display:block; background:color-mix(in srgb, var(--cf-ok,#15803d) 12%, transparent); color:var(--cf-ok,#15803d); }
+  .cf .status.bad { display:block; background:color-mix(in srgb, var(--cf-bad,#b91c1c) 12%, transparent); color:var(--cf-bad,#b91c1c); }
+  .cf.sent .f, .cf.sent .slide, .cf.sent .kbd, .cf.sent .privacy-note { display:none; }
+&lt;/style&gt;
+&lt;form id=&quot;cf&quot; class=&quot;cf&quot; method=&quot;post&quot; action=&quot;/contact.php&quot; novalidate autocomplete=&quot;on&quot;&gt;
+  &lt;input type=&quot;hidden&quot; name=&quot;token&quot; value=&quot;&lt;?= htmlspecialchars($token, ENT_QUOTES) ?&gt;&quot;&gt;
+  &lt;input type=&quot;hidden&quot; name=&quot;slide_ms&quot; value=&quot;0&quot;&gt;
+  &lt;input type=&quot;hidden&quot; name=&quot;slide_moves&quot; value=&quot;0&quot;&gt;
+  &lt;input type=&quot;hidden&quot; name=&quot;slide_path&quot; value=&quot;&quot;&gt;
+  &lt;div class=&quot;hp&quot; aria-hidden=&quot;true&quot;&gt;&lt;label for=&quot;company&quot;&gt;Company&lt;/label&gt;&lt;input id=&quot;company&quot; name=&quot;company&quot; tabindex=&quot;-1&quot; autocomplete=&quot;off&quot;&gt;&lt;/div&gt;
+
+  &lt;div class=&quot;f&quot;&gt;&lt;label for=&quot;name&quot;&gt;Your name&lt;/label&gt;
+    &lt;input id=&quot;name&quot; name=&quot;name&quot; required minlength=&quot;2&quot; maxlength=&quot;120&quot; pattern=&quot;[^&amp;lt;&amp;gt;]*&quot; autocomplete=&quot;name&quot;&gt;&lt;p class=&quot;err&quot; data-for=&quot;name&quot;&gt;&lt;/p&gt;&lt;/div&gt;
+  &lt;div class=&quot;f&quot;&gt;&lt;label for=&quot;email&quot;&gt;Your email&lt;/label&gt;
+    &lt;input id=&quot;email&quot; name=&quot;email&quot; type=&quot;email&quot; required maxlength=&quot;254&quot; autocomplete=&quot;email&quot; inputmode=&quot;email&quot;&gt;&lt;p class=&quot;err&quot; data-for=&quot;email&quot;&gt;&lt;/p&gt;&lt;/div&gt;
+  &lt;div class=&quot;f&quot;&gt;&lt;label for=&quot;subject&quot;&gt;Subject&lt;/label&gt;
+    &lt;input id=&quot;subject&quot; name=&quot;subject&quot; required minlength=&quot;2&quot; maxlength=&quot;160&quot; pattern=&quot;[^&amp;lt;&amp;gt;]*&quot;&gt;&lt;p class=&quot;err&quot; data-for=&quot;subject&quot;&gt;&lt;/p&gt;&lt;/div&gt;
+  &lt;div class=&quot;f&quot;&gt;&lt;label for=&quot;message&quot;&gt;Message&lt;/label&gt;
+    &lt;textarea id=&quot;message&quot; name=&quot;message&quot; required minlength=&quot;10&quot; maxlength=&quot;5000&quot;&gt;&lt;/textarea&gt;&lt;p class=&quot;err&quot; data-for=&quot;message&quot;&gt;&lt;/p&gt;&lt;/div&gt;
+
+  &lt;p class=&quot;privacy-note&quot;&gt;Plain text only: the characters &amp;lt; and &amp;gt; are removed as you type, and formatting or HTML is not accepted.&lt;/p&gt;
+  &lt;p class=&quot;privacy-note&quot;&gt;Your IP address, approximate location and browser details are sent with the message. See the &lt;a href=&quot;&lt;?= htmlspecialchars($privacy_url, ENT_QUOTES) ?&gt;&quot;&gt;privacy policy&lt;/a&gt;.&lt;/p&gt;
+
+  &lt;div class=&quot;slide&quot; id=&quot;slide&quot; aria-label=&quot;Slide to send&quot;&gt;
+    &lt;div class=&quot;fill&quot;&gt;&lt;/div&gt;
+    &lt;div class=&quot;hint&quot;&gt;&lt;span class=&quot;txt&quot;&gt;Slide to send&lt;/span&gt;&lt;span class=&quot;chev&quot;&gt;&amp;rsaquo;&amp;rsaquo;&lt;/span&gt;&lt;/div&gt;
+    &lt;div class=&quot;knob&quot; id=&quot;knob&quot; role=&quot;button&quot; tabindex=&quot;0&quot; aria-describedby=&quot;kbdhint&quot; aria-label=&quot;Slide to send. Drag to the right, or hold Space.&quot;&gt;
+      &lt;svg viewBox=&quot;0 0 40 40&quot; aria-hidden=&quot;true&quot;&gt;
+        &lt;path class=&quot;shackle&quot; d=&quot;M14 18v-4a6 6 0 0 1 12 0v4&quot; fill=&quot;none&quot; stroke=&quot;currentColor&quot; stroke-width=&quot;3&quot; stroke-linecap=&quot;round&quot;/&gt;
+        &lt;rect x=&quot;10&quot; y=&quot;18&quot; width=&quot;20&quot; height=&quot;15&quot; rx=&quot;3.5&quot; fill=&quot;currentColor&quot;/&gt;
+        &lt;circle cx=&quot;20&quot; cy=&quot;24.5&quot; r=&quot;2.4&quot; fill=&quot;var(--cf-knob,var(--cf-accent,#0f172a))&quot;/&gt;&lt;rect x=&quot;18.9&quot; y=&quot;25.5&quot; width=&quot;2.2&quot; height=&quot;5&quot; rx=&quot;.8&quot; fill=&quot;var(--cf-knob,var(--cf-accent,#0f172a))&quot;/&gt;
+      &lt;/svg&gt;
+    &lt;/div&gt;
+  &lt;/div&gt;
+  &lt;p class=&quot;kbd&quot; id=&quot;kbdhint&quot;&gt;Drag the lock all the way across to send. Keyboard: focus the lock and hold &lt;kbd&gt;Space&lt;/kbd&gt;.&lt;/p&gt;
+  &lt;div class=&quot;status&quot; id=&quot;status&quot; role=&quot;status&quot; aria-live=&quot;polite&quot;&gt;&lt;/div&gt;
+&lt;/form&gt;
+</code></pre>
+<h3>page-standalone.php</h3>
+<pre><code class="language-php">&lt;?php
+/* Standalone page shell used by the static sites and the blog front for contact/privacy pages.
+   $theme keys: title, site_html (heading), tagline, logo_html, font, vars_light (css var block),
+   vars_dark (css var block or &#39;&#39;), header_class, footer_links [[href,label],...], color_scheme */
+$e = fn($s) =&gt; htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, &#39;UTF-8&#39;);
+?&gt;
+&lt;!doctype html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+&lt;meta name=&quot;robots&quot; content=&quot;noindex, nofollow&quot;&gt;
+&lt;title&gt;&lt;?= $e($theme[&#39;title&#39;]) ?&gt;&lt;/title&gt;
+&lt;?= $theme[&#39;head_extra&#39;] ?? &#39;&#39; ?&gt;
+&lt;style&gt;
+  :root { color-scheme:&lt;?= $theme[&#39;color_scheme&#39;] ?? &#39;light dark&#39; ?&gt;; &lt;?= $theme[&#39;vars_light&#39;] ?&gt; }
+&lt;?php if (!empty($theme[&#39;vars_dark&#39;])): ?&gt;
+  @media (prefers-color-scheme: dark) { :root:not([data-theme=&quot;light&quot;]) { &lt;?= $theme[&#39;vars_dark&#39;] ?&gt; } }
+  :root[data-theme=&quot;dark&quot;] { &lt;?= $theme[&#39;vars_dark&#39;] ?&gt; }
+&lt;?php endif; ?&gt;
+  * { box-sizing:border-box; }
+  html, body { min-height:100%; margin:0; }
+  body { background:var(--bg); color:var(--fg); font:16px/1.6 &lt;?= $theme[&#39;font&#39;] ?&gt;; padding:2rem 1rem; }
+  main { width:100%; max-width:&lt;?= $theme[&#39;measure&#39;] ?? &#39;34rem&#39; ?&gt;; margin:0 auto; }
+  header.ph { text-align:center; margin-bottom:1.5rem; }
+  header.ph.band { background:var(--band,#343a40); padding:2.2rem 1rem; border-radius:14px; }
+  .mark { width:64px; height:64px; margin:0 auto 1rem; display:block; border-radius:14px; }
+  a.home { display:table; margin:0 auto 1rem; border-radius:14px; }
+  a.home .mark { margin:0; }
+  h1 { font-size:clamp(1.4rem,4vw,2rem); font-weight:600; letter-spacing:-.02em; margin:0 0 .25rem; }
+  h1 .tld { color:var(--muted); font-weight:500; }
+  h1 .pill { display:inline-block; color:#fff; background:var(--accent); padding:.25rem 1rem; border-radius:6px; }
+  header.ph p { color:var(--muted); margin:.35rem 0 0; font-size:.95rem; }
+  header.ph.band p { color:#cbd5e1; }
+  article.card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:1.5rem 1.75rem; }
+  article.card h2 { font-size:1.05rem; font-weight:600; margin:1.6rem 0 .4rem; letter-spacing:-.01em; }
+  article.card h2:first-child { margin-top:0; }
+  article.card ul { padding-left:1.2rem; }
+  article.card table { width:100%; border-collapse:collapse; font-size:.92rem; margin:.5rem 0 1rem; }
+  article.card th, article.card td { text-align:left; padding:.5rem .6rem; border-bottom:1px solid var(--line); vertical-align:top; }
+  article.card th { font-size:.75rem; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); font-weight:600; }
+  article.card .muted { color:var(--muted); font-size:.9rem; }
+  a { color:var(--fg); }
+  footer.pf { text-align:center; font-size:.8rem; color:var(--muted); margin-top:1.5rem; }
+  footer.pf a { color:var(--muted); }
+  .cf { --cf-fg:var(--fg); --cf-muted:var(--muted); --cf-line:var(--line); --cf-card:var(--card); --cf-field:var(--field,var(--bg));
+        --cf-accent:var(--accent); --cf-ok:var(--ok,#15803d); --cf-bad:var(--bad,#b91c1c); --cf-track:var(--track,var(--line));
+        --cf-knob:var(--knob,var(--accent)); --cf-knobfg:var(--knobfg,#fff); }
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;main&gt;
+  &lt;header class=&quot;ph &lt;?= $e($theme[&#39;header_class&#39;] ?? &#39;&#39;) ?&gt;&quot;&gt;
+    &lt;?php if (!empty($theme[&#39;logo_html&#39;])): ?&gt;&lt;a class=&quot;home&quot; href=&quot;/&quot; aria-label=&quot;Home page&quot;&gt;&lt;?= $theme[&#39;logo_html&#39;] ?&gt;&lt;/a&gt;&lt;?php endif; ?&gt;
+    &lt;h1&gt;&lt;?= $theme[&#39;site_html&#39;] ?&gt;&lt;/h1&gt;
+    &lt;?php if (!empty($theme[&#39;tagline&#39;])): ?&gt;&lt;p&gt;&lt;?= $theme[&#39;tagline&#39;] ?&gt;&lt;/p&gt;&lt;?php endif; ?&gt;
+  &lt;/header&gt;
+  &lt;?= $content_html ?&gt;
+  &lt;footer class=&quot;pf&quot;&gt;&lt;?php
+    $links = [];
+    foreach ($theme[&#39;footer_links&#39;] as [$href, $label]) { $links[] = &#39;&lt;a href=&quot;&#39; . $e($href) . &#39;&quot;&gt;&#39; . $e($label) . &#39;&lt;/a&gt;&#39;; }
+    echo implode(&#39; &amp;middot; &#39;, $links);
+  ?&gt;&lt;/footer&gt;
+&lt;/main&gt;
+&lt;?php if (!empty($script_src)): ?&gt;&lt;script src=&quot;&lt;?= $e($script_src) ?&gt;&quot; defer&gt;&lt;/script&gt;&lt;?php endif; ?&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<h3>privacy-content.php</h3>
+<pre><code class="language-php">&lt;?php /* Privacy policy body. Needs $contact_url. Wrapped by the including page. */ ?&gt;
+&lt;article class=&quot;card&quot;&gt;
+  &lt;h2&gt;In short&lt;/h2&gt;
+  &lt;p&gt;This site sets no cookies and runs no third-party analytics or tracking scripts. Like every web server it keeps an access log, and if you use the contact form or reveal the contact email address, some details about where the request came from are kept, together with any message, so it can be answered. That is all.&lt;/p&gt;
+
+  &lt;h2&gt;What is collected, and for how long&lt;/h2&gt;
+  &lt;table&gt;
+    &lt;tr&gt;&lt;th&gt;Data&lt;/th&gt;&lt;th&gt;When&lt;/th&gt;&lt;th&gt;Kept for&lt;/th&gt;&lt;/tr&gt;
+    &lt;tr&gt;&lt;td&gt;IP address&lt;/td&gt;&lt;td&gt;Every request&lt;/td&gt;&lt;td rowspan=&quot;5&quot;&gt;Up to 3 years&lt;/td&gt;&lt;/tr&gt;
+    &lt;tr&gt;&lt;td&gt;Browser and device details (the user-agent string)&lt;/td&gt;&lt;td&gt;Every request&lt;/td&gt;&lt;/tr&gt;
+    &lt;tr&gt;&lt;td&gt;Approximate location derived from the IP address (country, region, town and postal area)&lt;/td&gt;&lt;td&gt;Every request, and with each contact message&lt;/td&gt;&lt;/tr&gt;
+    &lt;tr&gt;&lt;td&gt;Pages visited, time of visit, referring page, response status&lt;/td&gt;&lt;td&gt;Every request&lt;/td&gt;&lt;/tr&gt;
+    &lt;tr&gt;&lt;td&gt;The full request, including anything typed into a form&lt;/td&gt;&lt;td&gt;When the site blocks a request or the request fails&lt;/td&gt;&lt;/tr&gt;
+    &lt;tr&gt;&lt;td&gt;Contact messages: your name, email address, subject and message text, together with the details above at the time of sending, your browser&#39;s preferred language, the name of your internet provider, an estimated map position for your area, and how the slide-to-send control was moved&lt;/td&gt;&lt;td&gt;When you use the contact form&lt;/td&gt;&lt;td&gt;Up to 7 years&lt;/td&gt;&lt;/tr&gt;
+    &lt;tr&gt;&lt;td&gt;The same details as a contact message, without the message&lt;/td&gt;&lt;td&gt;When you slide to reveal the contact email address and QR code&lt;/td&gt;&lt;td&gt;Up to 7 years&lt;/td&gt;&lt;/tr&gt;
+  &lt;/table&gt;
+  &lt;p&gt;Access-log data is retained for a period of up to 3 years for usability and performance purposes: understanding how the site is used, keeping it fast, and diagnosing faults and abuse. A daily summary of visits, including IP addresses and approximate locations, is emailed to the site owner. Contact messages are retained so that correspondence can be answered and referred back to. The server is backed up every night, and a deleted record can remain in a backup for up to 6 months.&lt;/p&gt;
+
+  &lt;h2&gt;Why this is lawful&lt;/h2&gt;
+  &lt;p&gt;Under UK data protection law the basis for keeping access logs and abuse records is legitimate interests: running a secure, working website. The basis for handling a contact message is that you asked for a reply. Nothing here is used for advertising, profiling or automated decisions, and nothing is sold or shared for others&#39; marketing.&lt;/p&gt;
+
+  &lt;h2&gt;Who else sees it&lt;/h2&gt;
+  &lt;ul&gt;
+    &lt;li&gt;&lt;strong&gt;Location lookup.&lt;/strong&gt; An IP address is turned into an approximate place (a town, region and country estimate) on this server. The address is not sent to anyone else for this.&lt;/li&gt;
+    &lt;li&gt;&lt;strong&gt;Email.&lt;/strong&gt; Contact messages, notices that the contact email address was revealed and the daily summary of visits are delivered to a mailbox at a third-party email provider, whose servers include ones in the United States. The email carries the details listed above, and the copy in the mailbox is kept until it is deleted.&lt;/li&gt;
+    &lt;li&gt;&lt;strong&gt;Hosting.&lt;/strong&gt; The site runs on a server hosted by a third-party provider in the United Kingdom.&lt;/li&gt;
+    &lt;li&gt;&lt;strong&gt;Backups.&lt;/strong&gt; An encrypted copy of the server is stored each night with a third-party storage provider in the European Union. The provider cannot read it.&lt;/li&gt;
+    &lt;li&gt;&lt;strong&gt;Abuse prevention.&lt;/strong&gt; Addresses that probe or attack the site are blocked automatically for between one hour and one year, and the record of blocks is kept for up to 3 years. Visitors from some countries are refused. An attacking address may be reported to the network it came from.&lt;/li&gt;
+  &lt;/ul&gt;
+
+  &lt;h2&gt;Your rights&lt;/h2&gt;
+  &lt;p&gt;You can ask what is held about you, ask for it to be corrected or deleted, or object to it being kept. Use the &lt;a href=&quot;&lt;?= htmlspecialchars($contact_url, ENT_QUOTES) ?&gt;&quot;&gt;contact form&lt;/a&gt;; you will get a reply from the address that handles this site.&lt;/p&gt;
+
+  &lt;h2&gt;Contact form specifics&lt;/h2&gt;
+  &lt;p&gt;The form uses a slide-to-send control and rate limits instead of a third-party CAPTCHA, so nothing about you is sent to a CAPTCHA provider. A short-lived token is embedded in the page to confirm the message came from the form; it is not a cookie and it identifies the page load, not you. Your email address is used only to reply to you.&lt;/p&gt;
+
+  &lt;p class=&quot;muted&quot;&gt;Last updated 29 November 2026.&lt;/p&gt;
+&lt;/article&gt;
+</code></pre>
+<h3>contact.js</h3>
+<pre><code class="language-javascript">(function () {
+  &#39;use strict&#39;;
+  var form = document.getElementById(&#39;cf&#39;), slide = document.getElementById(&#39;slide&#39;),
+      knob = document.getElementById(&#39;knob&#39;), fill = slide.querySelector(&#39;.fill&#39;),
+      hint = slide.querySelector(&#39;.hint .txt&#39;), status = document.getElementById(&#39;status&#39;);
+  var dragging = false, startX = 0, startT = 0, moves = 0, pos = 0, max = 0, done = false, holdT = 0, holdTimer = null;
+
+  var path = [], input = &#39;&#39;, maxSamples = 400;
+  function sample(t, x) { if (path.length &lt; maxSamples) path.push([Math.round(t), Math.round(x)]); }
+
+  var CIPHER_FIELDS = [&#39;name&#39;, &#39;email&#39;, &#39;subject&#39;, &#39;message&#39;];
+  var GLYPHS = &#39;0123456789ABCDEF#%&amp;@?*+=/\\|&lt;&gt;~^!$§¤¶Ø∆λ∑πΩ¥£€&#39;;
+  var cipher = { on: false, items: [] };
+  function cipherStart() {
+    if (cipher.on) return; cipher.on = true; cipher.items = [];
+    CIPHER_FIELDS.forEach(function (n) {
+      var el = form.elements[n]; if (!el || !el.value) return;
+      var cs = getComputedStyle(el), ov = document.createElement(&#39;div&#39;);
+      ov.className = &#39;cipher&#39;; ov.setAttribute(&#39;aria-hidden&#39;, &#39;true&#39;);
+      ov.style.left = el.offsetLeft + &#39;px&#39;; ov.style.top = el.offsetTop + &#39;px&#39;;
+      ov.style.width = el.offsetWidth + &#39;px&#39;; ov.style.height = el.offsetHeight + &#39;px&#39;;
+      [&#39;paddingLeft&#39;, &#39;paddingRight&#39;, &#39;paddingTop&#39;, &#39;paddingBottom&#39;, &#39;borderTopWidth&#39;, &#39;borderBottomWidth&#39;, &#39;borderLeftWidth&#39;, &#39;borderRightWidth&#39;,
+       &#39;fontFamily&#39;, &#39;fontSize&#39;, &#39;fontWeight&#39;, &#39;fontStyle&#39;, &#39;lineHeight&#39;, &#39;letterSpacing&#39;, &#39;borderRadius&#39;, &#39;textAlign&#39;].forEach(function (k) { ov.style[k] = cs[k]; });
+      if (el.tagName === &#39;TEXTAREA&#39;) { ov.classList.add(&#39;multi&#39;); el.scrollTop = 0; ov.scrollTop = 0; }
+      ov.style.borderStyle = &#39;solid&#39;; ov.style.borderColor = &#39;transparent&#39;;
+      el.parentNode.appendChild(ov); el.classList.add(&#39;ciphered&#39;);
+      var mask = [], i; for (i = 0; i &lt; el.value.length; i++) mask.push(GLYPHS.charAt(Math.floor(Math.random() * GLYPHS.length)));
+      cipher.items.push({ el: el, ov: ov, text: el.value, mask: mask });
+    });
+  }
+  function cipherStop() {
+    if (!cipher.on) return; cipher.on = false;
+    cipher.items.forEach(function (it) { it.el.classList.remove(&#39;ciphered&#39;); if (it.ov.parentNode) it.ov.parentNode.removeChild(it.ov); });
+    cipher.items = [];
+  }
+
+  function cipherRender(p) {
+    if (!cipher.on) return;
+    cipher.items.forEach(function (it) {
+      var t = it.text, cut = Math.ceil(t.length * Math.min(1, Math.max(0, p))), out = &#39;&#39;, i, c;
+      for (i = 0; i &lt; t.length; i++) {
+        c = t.charAt(i);
+        if (i &lt; cut &amp;&amp; c !== &#39; &#39;) out += &#39;&lt;span class=&quot;on&quot;&gt;&#39; + it.mask[i] + &#39;&lt;/span&gt;&#39;;
+        else out += c.replace(/&amp;/g, &#39;&amp;amp;&#39;).replace(/&lt;/g, &#39;&amp;lt;&#39;);
+      }
+      it.ov.innerHTML = &#39;&lt;span class=&quot;t&quot;&gt;&#39; + out + &#39;&lt;/span&gt;&#39;; if (it.ov.classList.contains(&#39;multi&#39;)) it.ov.scrollTop = it.el.scrollTop;
+    });
+  }
+  var churn = null;
+  function churnStart() {  }
+  function churnStop() { if (churn) { clearInterval(churn); churn = null; } }
+
+  function travel() { return slide.clientWidth - knob.offsetWidth - 6; }
+  function setPos(x) {
+    max = travel(); pos = Math.max(0, Math.min(max, x));
+    knob.style.transform = &#39;translateX(&#39; + pos + &#39;px)&#39;;
+    fill.style.width = (pos + knob.offsetWidth) + &#39;px&#39;;
+    cipherRender(pos / Math.max(1, max));
+  }
+  function reset(msg, cls) {
+    churnStop(); cipherStop();
+    slide.classList.remove(&#39;dragging&#39;, &#39;done&#39;, &#39;busy&#39;, &#39;locked&#39;); setPos(0); moves = 0; done = false;
+    hint.textContent = &#39;Slide to send&#39;;
+    if (msg) { status.textContent = msg; status.className = &#39;status &#39; + (cls || &#39;bad&#39;); }
+  }
+
+  [&#39;name&#39;, &#39;email&#39;, &#39;subject&#39;, &#39;message&#39;].forEach(function (n) {
+    var el = form.querySelector(&#39;[name=&quot;&#39; + n + &#39;&quot;]&#39;); if (!el) return;
+    el.addEventListener(&#39;input&#39;, function () {
+      if (!/[&lt;&gt;]/.test(el.value)) return;
+      var s = el.selectionStart, gone = (el.value.slice(0, s).match(/[&lt;&gt;]/g) || []).length;
+      el.value = el.value.replace(/[&lt;&gt;]/g, &#39;&#39;);
+      try { el.setSelectionRange(s - gone, s - gone); } catch (e) {  }
+      var p = form.querySelector(&#39;.err[data-for=&quot;&#39; + n + &#39;&quot;]&#39;); if (p) p.textContent = &#39;Plain text only: &lt; and &gt; were removed.&#39;;
+    });
+  });
+  function clearErrors() {
+    form.querySelectorAll(&#39;.err&#39;).forEach(function (e) { e.textContent = &#39;&#39;; });
+    status.className = &#39;status&#39;; status.textContent = &#39;&#39;;
+  }
+  function formOk() {
+    clearErrors();
+    if (form.checkValidity()) return true;
+    var bad = form.querySelector(&#39;:invalid&#39;);
+    form.querySelectorAll(&#39;:invalid&#39;).forEach(function (el) {
+      var p = form.querySelector(&#39;.err[data-for=&quot;&#39; + el.name + &#39;&quot;]&#39;); if (p) p.textContent = el.validationMessage;
+    });
+    if (bad) bad.focus();
+    return false;
+  }
+
+  function begin(x) {
+    if (done || slide.classList.contains(&#39;busy&#39;)) return false;
+    if (!formOk()) return false;
+    dragging = true; startX = x - pos; startT = performance.now(); moves = 0; path = []; sample(0, pos);
+    cipherStart(); churnStart();
+    slide.classList.add(&#39;dragging&#39;); return true;
+  }
+  function move(x) { if (!dragging) return; moves++; setPos(x - startX); sample(performance.now() - startT, pos); }
+  function end() {
+    if (!dragging) return; dragging = false; slide.classList.remove(&#39;dragging&#39;);
+    if (pos &gt;= travel() * 0.96) complete(performance.now() - startT, moves);
+    else { knob.style.transition = &#39;transform .25s ease&#39;; setPos(0); churnStop(); setTimeout(function () { knob.style.transition = &#39;&#39;; cipherStop(); }, 260); }
+  }
+
+  knob.addEventListener(&#39;pointerdown&#39;, function (e) {
+    if (e.button !== 0) return;
+    if (begin(e.clientX)) { input = e.pointerType || &#39;pointer&#39;; knob.setPointerCapture(e.pointerId); e.preventDefault(); }
+  });
+  knob.addEventListener(&#39;pointermove&#39;, function (e) { move(e.clientX); });
+  knob.addEventListener(&#39;pointerup&#39;, end);
+  knob.addEventListener(&#39;pointercancel&#39;, end);
+  knob.addEventListener(&#39;lostpointercapture&#39;, end);
+
+  knob.addEventListener(&#39;keydown&#39;, function (e) {
+    if (e.key !== &#39; &#39; &amp;&amp; e.key !== &#39;Enter&#39;) return; e.preventDefault();
+    if (done || slide.classList.contains(&#39;busy&#39;)) return;
+    if (!holdT) { if (!formOk()) return; holdT = performance.now(); moves = 0; path = []; input = &#39;keyboard&#39;; cipherStart(); churnStart(); slide.classList.add(&#39;dragging&#39;); }
+    moves++; setPos(travel() * Math.min(1, (performance.now() - holdT) / 1000)); sample(performance.now() - holdT, pos);
+    if (performance.now() - holdT &gt;= 1000) { var ms = performance.now() - holdT, m = moves; holdT = 0; complete(ms, Math.max(m, 8)); }
+  });
+  knob.addEventListener(&#39;keyup&#39;, function (e) {
+    if ((e.key === &#39; &#39; || e.key === &#39;Enter&#39;) &amp;&amp; holdT) { holdT = 0; slide.classList.remove(&#39;dragging&#39;); setPos(0); churnStop(); cipherStop(); }
+  });
+
+  function complete(ms, m) {
+    done = true; setPos(travel()); cipherRender(1);
+    slide.classList.remove(&#39;dragging&#39;); slide.classList.add(&#39;done&#39;);
+    hint.textContent = &#39;Sending…&#39;;
+    form.slide_ms.value = Math.round(ms); form.slide_moves.value = m;
+    sample(ms, pos);
+    form.slide_path.value = JSON.stringify({ input: input, travel: Math.round(travel()), w: slide.clientWidth,
+      dpr: window.devicePixelRatio || 1, touch: (&#39;ontouchstart&#39; in window) ? 1 : 0, path: path });
+    slide.classList.add(&#39;busy&#39;);
+    fetch(&#39;/contact.php&#39;, { method: &#39;POST&#39;, body: new FormData(form), headers: { &#39;Accept&#39;: &#39;application/json&#39; }, credentials: &#39;same-origin&#39; })
+      .then(function (r) {
+        return r.json().then(function (j) { return { s: r.status, j: j }; }, function () {
+
+          return { s: r.status, j: { error: r.status === 403 ? &#39;The server refused this message. Plain text only, please.&#39;
+                                                               : &#39;Something went wrong (HTTP &#39; + r.status + &#39;). Please try again.&#39; } };
+        });
+      })
+      .then(function (res) {
+        var j = res.j || {};
+        if (j.ok) {
+          churnStop(); cipherStop();
+          hint.textContent = &#39;Sent&#39;;
+          form.classList.add(&#39;sent&#39;); slide.classList.add(&#39;locked&#39;);
+          status.textContent = (j.message || &#39;Your message has been sent.&#39;) + &#39; Taking you back to the front page in 5 seconds.&#39;;
+          status.className = &#39;status ok&#39;;
+          setTimeout(function () { location.replace(&#39;/&#39;); }, 5000);
+          return;
+        }
+        if (j.fields) {
+          reset(&#39;Please check the highlighted fields.&#39;);
+          Object.keys(j.fields).forEach(function (k) {
+            var p = form.querySelector(&#39;.err[data-for=&quot;&#39; + k + &#39;&quot;]&#39;); if (p) p.textContent = j.fields[k];
+          });
+          var first = form.querySelector(&#39;[name=&quot;&#39; + Object.keys(j.fields)[0] + &#39;&quot;]&#39;); if (first) first.focus();
+          return;
+        }
+        reset(j.error || &#39;Something went wrong. Please try again.&#39;);
+        if (res.s === 403 &amp;&amp; /token/i.test(j.error || &#39;&#39;)) { setTimeout(function () { location.reload(); }, 2500); }
+      })
+      .catch(function () { reset(&#39;Could not reach the server. Check your connection and try again.&#39;); });
+  }
+
+  window.addEventListener(&#39;resize&#39;, function () { if (done) setPos(travel()); });
+  form.addEventListener(&#39;submit&#39;, function (e) { e.preventDefault(); });
+})();
+
+(function () {
+  &#39;use strict&#39;;
+  var card = document.getElementById(&#39;qrc&#39;), box = document.getElementById(&#39;qrbox&#39;), link = document.getElementById(&#39;qraddr&#39;),
+      form = document.getElementById(&#39;cf&#39;), rv = document.getElementById(&#39;rv&#39;), knob = document.getElementById(&#39;rvknob&#39;);
+  if (!card || !box || !link || !form || !form.token || !rv || !knob) return;
+  var fill = rv.querySelector(&#39;.fill&#39;), hint = rv.querySelector(&#39;.hint .txt&#39;);
+  var dragging = false, startX = 0, startT = 0, moves = 0, pos = 0, done = false, holdT = 0;
+  var path = [], input = &#39;&#39;;
+  function sample(t, x) { if (path.length &lt; 400) path.push([Math.round(t), Math.round(x)]); }
+  function travel() { return rv.clientWidth - knob.offsetWidth - 6; }
+  function setPos(x) { pos = Math.max(0, Math.min(travel(), x)); knob.style.transform = &#39;translateX(&#39; + pos + &#39;px)&#39;; fill.style.width = (pos + knob.offsetWidth) + &#39;px&#39;; }
+  function springBack() { knob.style.transition = &#39;transform .25s ease&#39;; setPos(0); setTimeout(function () { knob.style.transition = &#39;&#39;; }, 260); }
+  function fail(msg) { done = false; rv.classList.remove(&#39;busy&#39;, &#39;dragging&#39;); hint.textContent = msg || &#39;Slide to reveal&#39;; springBack(); }
+  function reveal(ms, m) {
+    done = true; setPos(travel()); rv.classList.remove(&#39;dragging&#39;); rv.classList.add(&#39;busy&#39;); hint.textContent = &#39;One moment…&#39;;
+    sample(ms, pos);
+    var fd = new FormData();
+    fd.append(&#39;qr&#39;, &#39;1&#39;); fd.append(&#39;token&#39;, form.token.value); fd.append(&#39;slide_ms&#39;, Math.round(ms)); fd.append(&#39;slide_moves&#39;, m);
+    fd.append(&#39;slide_path&#39;, JSON.stringify({ input: input, travel: Math.round(travel()), w: rv.clientWidth,
+      dpr: window.devicePixelRatio || 1, touch: (&#39;ontouchstart&#39; in window) ? 1 : 0, path: path }));
+    fetch(&#39;/contact.php&#39;, { method: &#39;POST&#39;, body: fd, headers: { &#39;Accept&#39;: &#39;application/json&#39; }, credentials: &#39;same-origin&#39; })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.ok || !j.address || !j.svg) { fail(&#39;Try sliding again&#39;); return; }
+        box.innerHTML = j.svg;
+        var at = j.address.indexOf(&#39;@&#39;), local = j.address.slice(0, at).split(&#39;-&#39;), dom = j.address.slice(at);
+        link.textContent = &#39;&#39;;
+        local.forEach(function (w, i) { var b = document.createElement(&#39;b&#39;); b.textContent = w; link.appendChild(b); if (i &lt; local.length - 1) link.appendChild(document.createTextNode(&#39;-&#39;)); });
+        link.appendChild(document.createTextNode(dom));
+        link.href = &#39;mailto:&#39; + j.address;
+        link.setAttribute(&#39;aria-label&#39;, &#39;Email &#39; + j.address);
+        card.classList.add(&#39;shown&#39;);
+      })
+      .catch(function () { fail(&#39;Try sliding again&#39;); });
+  }
+  function begin(x) { if (done) return false; dragging = true; startX = x - pos; startT = performance.now(); moves = 0; path = []; sample(0, pos); rv.classList.add(&#39;dragging&#39;); return true; }
+  function move(x) { if (!dragging) return; moves++; setPos(x - startX); sample(performance.now() - startT, pos); }
+  function end() {
+    if (!dragging) return; dragging = false; rv.classList.remove(&#39;dragging&#39;);
+    if (pos &gt;= travel() * 0.96) reveal(performance.now() - startT, moves); else springBack();
+  }
+  knob.addEventListener(&#39;pointerdown&#39;, function (e) { if (e.button !== 0) return; if (begin(e.clientX)) { input = e.pointerType || &#39;pointer&#39;; knob.setPointerCapture(e.pointerId); e.preventDefault(); } });
+  knob.addEventListener(&#39;pointermove&#39;, function (e) { move(e.clientX); });
+  knob.addEventListener(&#39;pointerup&#39;, end);
+  knob.addEventListener(&#39;pointercancel&#39;, end);
+  knob.addEventListener(&#39;lostpointercapture&#39;, end);
+  knob.addEventListener(&#39;keydown&#39;, function (e) {
+    if (e.key !== &#39; &#39; &amp;&amp; e.key !== &#39;Enter&#39;) return; e.preventDefault();
+    if (done) return;
+    if (!holdT) { holdT = performance.now(); moves = 0; path = []; input = &#39;keyboard&#39;; rv.classList.add(&#39;dragging&#39;); }
+    moves++; setPos(travel() * Math.min(1, (performance.now() - holdT) / 1000)); sample(performance.now() - holdT, pos);
+    if (performance.now() - holdT &gt;= 1000) { var ms = performance.now() - holdT, m = moves; holdT = 0; reveal(ms, Math.max(m, 8)); }
+  });
+  knob.addEventListener(&#39;keyup&#39;, function (e) { if ((e.key === &#39; &#39; || e.key === &#39;Enter&#39;) &amp;&amp; holdT) { holdT = 0; rv.classList.remove(&#39;dragging&#39;); springBack(); } });
+  window.addEventListener(&#39;resize&#39;, function () { if (done) setPos(travel()); });
+})();
+</code></pre>
+<h3>visits-retention</h3>
+<p><code>/usr/local/sbin/visits-retention</code>, root, mode 700:</p>
+<pre><code class="language-bash">#!/bin/bash
+#
+# Retention for visitor records and contact messages (2026-11-29).
+#
+# The privacy policies on the sites say this information is kept for up to
+# 7 YEARS. Until this script existed nothing enforced that: the visits
+# database held rows back to June 2020 with no end date.
+#
+# Deletes, once they are older than 7 years:
+#   - rows in visits.events (people) and visits.bots (crawlers), written by
+#     /var/www/html/track.php
+#   - lines in each site&#39;s contact-form store, submissions.jsonl, and its
+#     address-reveal log, qr-addresses.jsonl, under
+#     /var/www/shared/contact/data/&lt;site&gt;/ or /var/www/&lt;site&gt;/data/
+#   - /polar/ video page events and &quot;already alerted&quot; markers under
+#     /var/lib/polar-video/
+#
+#   visits-retention          apply the policy
+#   visits-retention --dry    count what would go, change nothing
+#
+# Runs daily from /etc/cron.d/visits-retention. Each run only touches what
+# has crossed the line since the last one. Web server logs are separate:
+# logrotate keeps those for 3 years.
+# The .jsonl stores are NOT rotated by logrotate: the old yearly rule
+# (/etc/logrotate.d/contact-data, removed 2026-11-29) kept seven old copies
+# that this job never saw, so a record could outlive the 7 years.
+# root reaches MySQL over the local socket, so no password is stored here.
+#
+set -euo pipefail
+MONTHS=84
+DRY=0; [[ &quot;${1:-}&quot; == &quot;--dry&quot; ]] &amp;&amp; DRY=1
+say(){ echo &quot;$(date -u &#39;+%F %T&#39;) $*&quot;; }
+
+for t in events bots; do
+    old=&quot;timestamp &lt; NOW() - INTERVAL $MONTHS MONTH&quot;
+    if (( DRY )); then
+        n=$(mysql -NB visits -e &quot;SELECT COUNT(*) FROM \`$t\` WHERE $old&quot;)
+        say &quot;DRY $t: $n row(s) would be deleted&quot;
+    else
+        n=$(mysql -NB visits -e &quot;DELETE FROM \`$t\` WHERE $old; SELECT ROW_COUNT();&quot;)
+        say &quot;$t: deleted $n row(s) older than $MONTHS months&quot;
+        (( n &gt; 0 )) &amp;&amp; logger -t visits-retention &quot;$t: deleted $n row(s) older than $MONTHS months&quot;
+    fi
+done
+
+# Line-per-record stores. Each line carries its own &quot;ts&quot;; lines past the limit are dropped in place.
+#   submissions.jsonl   contact messages
+#   qr-addresses.jsonl  who revealed a contact email address (QR / slide-to-reveal)
+#   events.jsonl        the /polar/ video page: who watched and how much
+for f in /var/www/shared/contact/data/*/submissions.jsonl /var/www/*/data/submissions.jsonl \
+         /var/www/shared/contact/data/*/qr-addresses.jsonl /var/www/*/data/qr-addresses.jsonl \
+         /var/lib/polar-video/events.jsonl; do
+    [[ -f &quot;$f&quot; ]] || continue
+    python3 -I - &quot;$f&quot; &quot;$MONTHS&quot; &quot;$DRY&quot; &lt;&lt;&#39;PY&#39;
+import datetime, json, os, sys, tempfile
+path, months, dry = sys.argv[1], int(sys.argv[2]), sys.argv[3] == &quot;1&quot;
+now = datetime.datetime.now(datetime.timezone.utc)
+try:
+    cutoff = now.replace(year=now.year - months // 12)
+except ValueError:                       # 29 February, and the target year is not a leap year
+    cutoff = now.replace(year=now.year - months // 12, day=28)
+keep, drop = [], 0
+for line in open(path, encoding=&quot;utf-8&quot;):
+    try:
+        ts = datetime.datetime.fromisoformat(json.loads(line)[&quot;ts&quot;])
+        if ts.tzinfo is None: ts = ts.replace(tzinfo=datetime.timezone.utc)
+        old = ts &lt; cutoff
+    except Exception:
+        old = False            # a line that cannot be read is kept, never guessed at
+    if old: drop += 1
+    else: keep.append(line)
+parts = path.split(&quot;/&quot;)
+kind = {&quot;submissions.jsonl&quot;: &quot;contact&quot;, &quot;qr-addresses.jsonl&quot;: &quot;address-reveal&quot;, &quot;events.jsonl&quot;: &quot;video&quot;}[parts[-1]]
+site = next((p for p in reversed(parts[:-1]) if &quot;.&quot; in p), &quot;robertpowell.net&quot;)
+stamp = now.strftime(&quot;%Y-%m-%d %H:%M:%S&quot;)
+if dry or not drop:
+    print(f&quot;{stamp} {&#39;DRY &#39; if dry else &#39;&#39;}{kind} {site}: {drop} record(s) {&#39;would be &#39; if dry else &#39;&#39;}deleted&quot;)
+else:
+    st = os.stat(path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, &quot;w&quot;, encoding=&quot;utf-8&quot;) as fh: fh.writelines(keep)
+    os.chown(tmp, st.st_uid, st.st_gid); os.chmod(tmp, st.st_mode &amp; 0o777); os.replace(tmp, path)
+    print(f&quot;{stamp} {kind} {site}: deleted {drop} record(s) older than {months} months&quot;)
+PY
+done
+
+# /polar/ &quot;already alerted&quot; markers: one small file per viewing session, no use once old.
+if [[ -d /var/lib/polar-video/alerted ]]; then
+    days=$(( MONTHS * 30 + MONTHS / 2 ))        # 84 months as days, near enough for marker files
+    if (( DRY )); then
+        n=$(find /var/lib/polar-video/alerted -type f -mtime +&quot;$days&quot; | wc -l)
+        say &quot;DRY video markers: $n file(s) would be deleted&quot;
+    else
+        n=$(find /var/lib/polar-video/alerted -type f -mtime +&quot;$days&quot; -print -delete | wc -l)
+        say &quot;video markers: deleted $n file(s) older than $MONTHS months&quot;
+    fi
+fi
+</code></pre>
+<p><code>/etc/cron.d/visits-retention</code></p>
+<pre><code># Retention (29 Nov 2026, RP): visitor records and contact messages older than 7 years are deleted, as the
+# sites&#39; privacy policies say. Daily at 04:40 UTC, clear of the 03:30 backup and the 05:20 reboot slot.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+40 4 * * * root /usr/local/sbin/visits-retention &gt;&gt; /var/log/visits-retention.log 2&gt;&amp;1
+</code></pre>
+<h3>Per-site examples</h3>
+<p>A static site (rpowell.co.uk):</p>
+<p><code>contact.php</code></p>
+<pre><code class="language-php">&lt;?php
+declare(strict_types=1);
+require &#39;/var/www/shared/contact/page-helpers.php&#39;;
+$token = contact_entry(&#39;rpowell.co.uk&#39;);
+require __DIR__ . &#39;/theme.inc.php&#39;;
+$theme[&#39;title&#39;] = &#39;Contact — Robert Powell&#39;;
+$theme[&#39;tagline&#39;] = &#39;Send a message&#39;;
+require &#39;/var/www/shared/contact/qr-mailto.php&#39;;
+hc_qr_serve_if_requested();               // answers ?qr=1&amp;token=... with JSON and exits
+$content_html = render_fragment(&#39;/var/www/shared/contact/form-fragment.php&#39;, [&#39;token&#39; =&gt; $token, &#39;privacy_url&#39; =&gt; &#39;/privacy.php&#39;])
+              . hc_qr_card();
+$script_src = &#39;/contact.js?v=&#39; . filemtime(__DIR__ . &#39;/contact.js&#39;);   // cache-bust on every update
+include &#39;/var/www/shared/contact/page-standalone.php&#39;;
+</code></pre>
+<p><code>privacy.php</code></p>
+<pre><code class="language-php">&lt;?php
+declare(strict_types=1);
+require &#39;/var/www/shared/contact/page-helpers.php&#39;;
+require __DIR__ . &#39;/theme.inc.php&#39;;
+$theme[&#39;title&#39;] = &#39;Privacy — Robert Powell&#39;;
+$theme[&#39;tagline&#39;] = &#39;Privacy policy&#39;;
+$theme[&#39;footer_links&#39;] = [[&#39;/&#39;, &#39;Home&#39;], [&#39;/contact.php&#39;, &#39;Contact&#39;]];
+$content_html = render_fragment(&#39;/var/www/shared/contact/privacy-content.php&#39;, [&#39;contact_url&#39; =&gt; &#39;/contact.php&#39;]);
+include &#39;/var/www/shared/contact/page-standalone.php&#39;;
+</code></pre>
+<p><code>theme.inc.php</code></p>
+<pre><code class="language-php">&lt;?php
+$theme = [
+  &#39;site_html&#39; =&gt; &#39;&lt;span class=&quot;pill&quot;&gt;Robert Powell&lt;/span&gt;&#39;,
+  &#39;logo_html&#39; =&gt; &#39;&#39;,
+  &#39;header_class&#39; =&gt; &#39;band&#39;,
+  &#39;font&#39; =&gt; &#39;&quot;Montserrat&quot;,-apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,Roboto,Helvetica,Arial,sans-serif&#39;,
+  &#39;color_scheme&#39; =&gt; &#39;light&#39;,
+  &#39;vars_light&#39; =&gt; &#39;--bg:#fff; --fg:#333; --muted:#666; --line:#ddd; --card:#fff; --field:#fff; --accent:#fa4a04; --track:#eee; --knob:#fa4a04; --knobfg:#fff; --band:#343a40;&#39;,
+  &#39;vars_dark&#39;  =&gt; &#39;&#39;,
+  &#39;measure&#39; =&gt; &#39;40rem&#39;,
+  &#39;footer_links&#39; =&gt; [[&#39;/&#39;, &#39;Home&#39;], [&#39;/privacy.php&#39;, &#39;Privacy&#39;]],
+];
+</code></pre>
+<p>A PHP site with its own header/footer and geo-block (robertpowell.net) — only <code>contact.php</code> differs:</p>
+<pre><code class="language-php">&lt;?php
+require_once &#39;check_allowed_ip.php&#39;;
+if (checkAllowedIP($_SERVER[&#39;REMOTE_ADDR&#39;]) == 0) {
+    http_response_code(403);
+    header(&quot;Content-Security-Policy: default-src &#39;self&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data:; font-src &#39;self&#39; data:; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;none&#39;; frame-ancestors &#39;none&#39;&quot;);
+    include(&#39;403.html&#39;);
+    exit;
+}
+require &#39;/var/www/shared/contact/page-helpers.php&#39;;
+$token = contact_entry(&#39;robertpowell.net&#39;);       // answers POSTs with JSON and exits
+require &#39;/var/www/shared/contact/qr-mailto.php&#39;;
+hc_qr_serve_if_requested();               // answers ?qr=1&amp;token=... with JSON and exits
+include (&#39;header.php&#39;);
+?&gt;
+
+&lt;div id=&quot;main&quot; class=&quot;container&quot;&gt;
+    &lt;div class=&quot;row&quot;&gt;
+        &lt;div class=&quot;col-lg-8 offset-lg-2&quot;&gt;
+            &lt;h3&gt;&lt;i class=&quot;fa-duotone fa-solid fa-envelope&quot; style=&quot;--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;&quot;&gt;&lt;/i&gt; Contact me&lt;/h3&gt;
+            &lt;p&gt;Use the form below and I will reply by email. To send, drag the lock across the bar at the bottom.&lt;/p&gt;
+            &lt;div style=&quot;--cf-accent:#fa4a04; --cf-knob:#fa4a04; --cf-knobfg:#fff; --cf-fg:#212529; --cf-muted:#6c757d; --cf-line:#dee2e6; --cf-card:#fff; --cf-field:#fff; --cf-track:#e9ecef; margin-bottom:2rem&quot;&gt;
+                &lt;?= render_fragment(&#39;/var/www/shared/contact/form-fragment.php&#39;, [&#39;token&#39; =&gt; $token, &#39;privacy_url&#39; =&gt; &#39;/privacy.php&#39;]) ?&gt;
+                &lt;?= hc_qr_card() ?&gt;
+            &lt;/div&gt;
+        &lt;/div&gt;
+    &lt;/div&gt;
+    &lt;script src=&quot;/contact.js?v=&lt;?= filemtime(__DIR__ . &#39;/contact.js&#39;) ?&gt;&quot; defer&gt;&lt;/script&gt;
+    &lt;?php
+    $event=&quot;PageVisit&quot;;
+    include (&#39;footer.php&#39;);
+    include (&#39;track.php&#39;);
+    ?&gt;
+</code></pre>
+<p>A proxied Flask app (new.robertpowell.com) — vhost lines added before the catch-all <code>ProxyPass /</code>:</p>
+<pre><code class="language-apache"># contact form + privacy page are served by Apache/PHP from the DocumentRoot, not the blog
+    ProxyPass        /contact.php !
+    ProxyPass        /contact.js !
+    ProxyPass        /privacy.php !
+</code></pre>
+<p>The .htaccess block that lets POST through only for the form (highlyconfidential.co.uk):</p>
+<pre><code class="language-apache"># Only allow GET, HEAD - reject all other HTTP methods...
+&lt;LimitExcept GET HEAD&gt;
+    Require all denied
+&lt;/LimitExcept&gt;
+# ...except the contact form, which also takes POST (contact.php rejects anything else itself)
+Redirect permanent /privacy.html /privacy.php
+&lt;Files &quot;contact.php&quot;&gt;
+    &lt;LimitExcept GET HEAD POST&gt;
+        Require all denied
+    &lt;/LimitExcept&gt;
+    &lt;Limit POST&gt;
+        Require all granted
+    &lt;/Limit&gt;
+&lt;/Files&gt;
+</code></pre>
+<p>The fail2ban app404 filter with benign 404s excluded:</p>
+<pre><code>[Definition]
+# Any 404 counts, except the requests every browser and crawler makes by default,
+# which are noise rather than probing (a real visitor&#39;s browser 404&#39;d favicon.ico
+# three times and got the owner banned on 2026-09-04).
+failregex = ^&lt;HOST&gt; - -.* &quot;(GET|POST|HEAD).*HTTP.*&quot; 404 .*$
+ignoreregex = &quot;(GET|HEAD) /(favicon\.ico|robots\.txt|sitemap\.xml|apple-touch-icon[^ ]*|browserconfig\.xml|site\.webmanifest|manifest\.json|\.well-known/[^ ]*)
+</code></pre>
+<p><code>/var/www/shared/qr/composer.json</code> (install with <code>COMPOSER_ALLOW_SUPERUSER=1 composer install</code>, then <code>chown -R root:www-data . &amp;&amp; chmod -R o-rwx .</code>):</p>
+<pre><code class="language-json">{
+    &quot;require&quot;: {
+        &quot;chillerlan/php-qrcode&quot;: &quot;^5&quot;
+    }
+}
+</code></pre>
+<p>CSP that works (add to whatever already exists):</p>
+<pre><code>default-src &#39;self&#39;; script-src &#39;self&#39;; connect-src &#39;self&#39;; style-src &#39;self&#39; &#39;unsafe-inline&#39;; img-src &#39;self&#39; data:; font-src &#39;self&#39; data:; object-src &#39;none&#39;; base-uri &#39;self&#39;; form-action &#39;self&#39;; frame-ancestors &#39;none&#39;
+</code></pre>
