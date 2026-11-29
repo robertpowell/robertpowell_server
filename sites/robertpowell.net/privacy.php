@@ -40,7 +40,7 @@ include ('header.php');
         </ul>
 
         <h3><i class="fal fa-notes-medical"></i> Your Rights</h3>
-        <p>You can ask what I hold about you, ask for it to be corrected or deleted, or object to it being kept. Use the <a href="contact.php">contact form</a> to do so. You also have the right to complain to the UK data protection regulator.</p>
+        <p>You can ask what I hold about you, ask for it to be corrected or deleted, or object to it being kept. Use the <a href="contact.php">contact form</a> to do so.</p>
 
         <h3><i class="fal fa-envelope"></i> How to Contact Me</h3>
         <p>For the purposes of data protection law I, Robert Powell, am the data controller of the information collected on this website. Please use the <a href="contact.php">contact form</a> or the telephone number above.</p>

@@ -26,7 +26,7 @@
   </ul>
 
   <h2>Your rights</h2>
-  <p>You can ask what is held about you, ask for it to be corrected or deleted, or object to it being kept. Use the <a href="<?= htmlspecialchars($contact_url, ENT_QUOTES) ?>">contact form</a>; you will get a reply from the address that handles this site. You also have the right to complain to the UK data protection regulator.</p>
+  <p>You can ask what is held about you, ask for it to be corrected or deleted, or object to it being kept. Use the <a href="<?= htmlspecialchars($contact_url, ENT_QUOTES) ?>">contact form</a>; you will get a reply from the address that handles this site.</p>
 
   <h2>Contact form specifics</h2>
   <p>The form uses a slide-to-send control and rate limits instead of a third-party CAPTCHA, so nothing about you is sent to a CAPTCHA provider. A short-lived token is embedded in the page to confirm the message came from the form; it is not a cookie and it identifies the page load, not you. Your email address is used only to reply to you.</p>
