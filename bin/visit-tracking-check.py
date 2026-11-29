@@ -65,6 +65,10 @@ def check():
     for line in tail_lines(ERROR_LOG):
         if "Database connection failed" not in line and "track.php" not in line:
             continue
+        # A direct request for /track.php is refused by .htaccess since 2026-11-29 and Apache logs the
+        # refusal with the file's path. That is a visitor or scanner being turned away, not a tracking fault.
+        if "client denied by server configuration" in line:
+            continue
         m = pat.match(line)
         if not m:
             continue

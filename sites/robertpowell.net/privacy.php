@@ -34,13 +34,13 @@ include ('header.php');
         <h3><i class="fal fa-notes-medical"></i> Who Else Sees It</h3>
         <ul>
             <li>Location. Your approximate location is looked up on this server. Your IP address is not sent to anyone else for this.</li>
-            <li>Email. Contact messages are delivered to my mailbox at a third-party email provider.</li>
+            <li>Email. Contact messages are delivered to my mailbox at a third-party email provider. The copy in my mailbox is kept until I delete it.</li>
             <li>Hosting. The site runs on a server rented from a third-party provider in the United Kingdom.</li>
             <li>Abuse prevention. Addresses that probe or attack the site are blocked automatically, and visitors from some countries are refused.</li>
         </ul>
 
         <h3><i class="fal fa-notes-medical"></i> Your Rights</h3>
-        <p>You can ask what I hold about you, ask for it to be corrected or deleted, or object to it being kept. Use the <a href="contact.php">contact form</a> to do so. You also have the right to complain to the Information Commissioner at <a href="https://ico.org.uk">ico.org.uk</a>.</p>
+        <p>You can ask what I hold about you, ask for it to be corrected or deleted, or object to it being kept. Use the <a href="contact.php">contact form</a> to do so. You also have the right to complain to the UK data protection regulator.</p>
 
         <h3><i class="fal fa-envelope"></i> How to Contact Me</h3>
         <p>For the purposes of data protection law I, Robert Powell, am the data controller of the information collected on this website. Please use the <a href="contact.php">contact form</a> or the telephone number above.</p>
