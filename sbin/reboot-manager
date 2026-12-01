@@ -41,6 +41,7 @@ LAST_AUTO = f"{STATE_DIR}/last-auto-reboot"
 REBOOT_FLAG = "/var/run/reboot-required"
 REBOOT_PKGS = "/var/run/reboot-required.pkgs"
 SETTLE_SECONDS = 120
+HUNG_SECONDS = 300   # a planned reboot that takes longer than this to start again is reported as hung
 # Services needrestart lists but will not restart itself (its built-in deny list covers ^dbus and
 # ^network*, and it cannot restart unattended-upgrades mid-upgrade) and that ARE safe to restart
 # here. Anything else needrestart lists (dbus.service) can only be refreshed by the reboot.
@@ -220,6 +221,10 @@ def checks():
     stale = stale_services()
     (bad if stale else ok).append(f"running replaced libraries: {' '.join(stale)}" if stale
                                   else "no service on replaced libraries")
+    # softdog.service loads the software watchdog that resets a reboot hung in its final stage.
+    dog = os.path.exists("/dev/watchdog0")
+    (ok if dog else bad).append("reboot watchdog present" if dog
+                                else "no reboot watchdog (/dev/watchdog0 missing, see softdog.service)")
     running, newest = os.uname().release, newest_kernel()
     (ok if running == newest else bad).append(f"kernel {running}" if running == newest
                                               else f"running {running}, newest installed {newest}")
@@ -236,13 +241,24 @@ def post_boot(dry=False):
     rc, booted = sh(["uptime", "-s"])
     ok, bad = checks()
     running = os.uname().release
+    hung = False
     if pend:
         try:
             down = int((datetime.strptime(booted, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
                         - datetime.fromisoformat(pend["at"])).total_seconds())
-            down_txt = f" Back up in about {down} s." if 0 <= down <= 3600 else ""
+            # 1 Dec 2026: a reboot that sat dead for 67 minutes was reported as plain "rebooted OK"
+            # because anything over an hour dropped the downtime text. A normal reboot is back in
+            # well under a minute, so anything over HUNG_SECONDS is reported loudly instead.
+            hung = down > HUNG_SECONDS
+            if hung:
+                mins = round(down / 60)
+                down_txt = (f"\nTHE REBOOT HUNG: the box was down for about {mins} minute"
+                            f"{'s' if mins != 1 else ''} (asked to reboot at "
+                            f"{datetime.fromisoformat(pend['at']):%H:%M} UTC, started again at {booted[11:16]} UTC).")
+            else:
+                down_txt = f" Back up in about {down} s." if down >= 0 else ""
         except Exception:
-            down_txt = ""
+            hung, down_txt = False, ""
         kern = (f"now on {running} (was {pend['from_kernel']})" if running != pend["from_kernel"]
                 else f"still on {running}")
         if pend.get("to_kernel") and running != pend["to_kernel"]:
@@ -258,6 +274,10 @@ def post_boot(dry=False):
         title = f"{HOST}: rebooted OK"
         msg = f"{head}: {kern}.{down_txt}\nAll {len(ok)} checks passed (services, firewall, sites, tailnet, kernel)."
         prio = 0 if pend else 1
+    if hung:
+        title = f"{HOST}: REBOOT HUNG, back up after {mins} min" + (
+            f", {len(bad)} problem{'s' if len(bad) != 1 else ''}" if bad else "")
+        prio = 1
     pushover(title, msg, prio, dry)
     if not dry and pend:
         os.remove(PENDING)

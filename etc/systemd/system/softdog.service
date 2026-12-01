@@ -1,0 +1,16 @@
+# Software watchdog so a reboot that hangs in its final stage resets itself (1 Dec 2026: the
+# planned 05:20 reboot shut down cleanly, then sat dead for 67 minutes until a manual power cycle).
+# systemd arms it only during a reboot (RebootWatchdogSec=10min, the default); nothing uses it
+# while the box is running. Ubuntu blacklists softdog, so modules-load.d would skip it: load by name.
+[Unit]
+Description=Load the software watchdog (softdog) for hung reboots
+DefaultDependencies=no
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/modprobe softdog
+
+[Install]
+WantedBy=sysinit.target
