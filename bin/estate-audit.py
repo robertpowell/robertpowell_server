@@ -13,6 +13,9 @@ Email:  daily   only when a check fails (failures confirmed by a second run a fe
 Usage:  estate-audit.py            the cron run (rules above)
         estate-audit.py --weekly   send the full weekly report now
         estate-audit.py --print    print the result, send nothing
+        estate-audit.py --follow-up   for the temporary hourly cron (/etc/cron.d/estate-audit-followup):
+                                   emails the problems while there are any, and on the first clean run
+                                   emails the full all-clear report and removes that cron file.
 """
 import datetime, email.utils, html, json, re, socket, ssl, subprocess, sys, time, urllib.request
 from email.mime.multipart import MIMEMultipart
@@ -23,6 +26,7 @@ SENDER = "Estate check <server@robertpowell.net>"
 CF_INI = "/root/.cloudflare-allzones.ini"
 STATE = "/var/lib/estate-audit/last.json"
 RESOLVER = "1.1.1.1"
+FOLLOWUP_CRON = "/etc/cron.d/estate-audit-followup"   # temporary hourly re-check, removes itself (see --follow-up)
 RECHECK_AFTER = 180          # seconds before failures are re-tested, so a blip is not reported
 CERT_MIN_DAYS = 14           # Let's Encrypt renews at 30 days left; under 14 means renewal is failing
 
@@ -404,6 +408,9 @@ def main():
         rows = [r for r in rows2 if r[2] or accepted(r[0], r[3]) or (r[0], r[1], r[3]) in keep] + \
                [(z, a, True, "passed on re-test") for z, a, m in again - keep if not any(r[0] == z and r[1] == a for r in rows2 if (r[0], r[1], r[3]) in keep)]
         zones = zones2
+    followup = "--follow-up" in sys.argv
+    if followup and not classify(rows)[0]:
+        weekly = True                      # the all-clear goes out as the full report
     subject, body, text, fails = render(rows, zones, weekly or "--print" in sys.argv)
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     if "--print" in sys.argv:
@@ -419,6 +426,13 @@ def main():
         print(f"{stamp} {subject} (emailed)")
     else:
         print(f"{stamp} {subject} (no email)")
+    if followup and not fails:
+        try:
+            import os
+            os.remove(FOLLOWUP_CRON)
+            print(f"{stamp} follow-up finished: all clear sent, {FOLLOWUP_CRON} removed")
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":
