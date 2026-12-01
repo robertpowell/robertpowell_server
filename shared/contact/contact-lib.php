@@ -41,6 +41,12 @@ const SITES = [
         'data' => '/var/www/ittybit.co.uk/data',
         'logo' => 'https://ittybit.co.uk/logo-mark-512.png', 'accent' => '#0f172a',
     ],
+    'jopowell.net' => [
+        'name' => 'jopowell.net', 'url' => 'https://jopowell.net',
+        'recipient' => 'contact@jopowell.net', 'sender' => 'server@jopowell.net',
+        'data' => '/var/www/jopowell.net/data',
+        'logo' => 'https://jopowell.net/logo-mark-512.png', 'accent' => '#0f172a',
+    ],
     'robertpowell.com' => [
         'name' => 'robertpowell.com', 'url' => 'https://robertpowell.com',
         'recipient' => 'mail@robertpowell.com', 'sender' => 'server@robertpowell.com',

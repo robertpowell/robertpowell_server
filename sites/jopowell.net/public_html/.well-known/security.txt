@@ -1,0 +1,5 @@
+# Security contact for jopowell.net (RFC 9116). Reports go through the contact form; no email address is published.
+Contact: https://jopowell.net/contact.php
+Expires: 2027-11-24T00:00:00Z
+Preferred-Languages: en
+Canonical: https://jopowell.net/.well-known/security.txt
