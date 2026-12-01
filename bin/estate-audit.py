@@ -32,13 +32,22 @@ SKIP_ZONES = {"veritypowell.com"}
 # Where things are allowed to point / send from.
 BOXES = {"178.62.75.145": "rp.net box", "2a03:b0c0:1:e0:0:1:b4e7:8001": "rp.net box",
          "46.101.0.165": "ropo box", "2a03:b0c0:1:e0:0:1:2a66:1001": "ropo box",
-         "85.118.233.228": "cPanel"}
+         "85.118.233.228": "cPanel",
+         # FFC box (zones in Cloudflare since 30 Nov 2026): main address, IPv6, and the reserved
+         # IP + second IPv6 that carry only the MTA-STS policy host.
+         "139.59.187.32": "FFC box", "2a03:b0c0:1:e0:0:1:2bd1:2001": "FFC box",
+         "46.101.66.155": "FFC box (policy host)", "2a03:b0c0:1:e0:0:1:2bd1:2002": "FFC box (policy host)"}
 SPF_KNOWN = {"ip4:178.62.75.145", "ip4:188.166.137.38", "ip6:2a03:b0c0:1:e0:0:1:b4e7:8000/124",
-             "ip4:46.101.0.165", "ip6:2a03:b0c0:1:e0:0:1:2a66:1001", "include:spf.messagingengine.com"}
+             "ip4:46.101.0.165", "ip6:2a03:b0c0:1:e0:0:1:2a66:1001", "include:spf.messagingengine.com",
+             "ip4:139.59.187.32"}
 
 # Known and accepted: (zone regex, message regex, why). These show in the weekly report as accepted,
 # never as failures. Delete a line when its reason goes away.
 ACCEPTED = [
+    # FFC-42: Resend is the receipts app's documented fallback mail provider (MailProvider.php).
+    (r"fleetfootclinic\.co\.uk", r"MX on unexpected name send\.fleetfootclinic\.co\.uk", "Resend, the receipts app's fallback mail provider"),
+    (r"fleetfootclinic\.co\.uk", r"resend\._domainkey\.fleetfootclinic\.co\.uk", "Resend's DKIM key (their format, 1024-bit)"),
+    (r"fleetfootclinic\.(co\.)?uk", r"unrecognised TXT at fleetfootclinic\.(co\.)?uk: \"google-site-verification", "Google Search Console ownership record"),
     (r"robertpowell\.com", r"veritypowell\.robertpowell\.com: no HSTS", "cPanel scaffolding hosts for Verity's sites"),
 ]
 
@@ -225,9 +234,11 @@ def audit():
                 dom = a.split("@")[1]
                 if not dig("MX", dom, "@" + RESOLVER):
                     bad("DMARC", f"report address {a}: its domain has no MX")
-                if not dom.endswith(n):
-                    bad("DMARC", f"report address {a} is on another domain")
-        done("DMARC", "reject, subdomains reject, reports to this domain")
+                # Reports may go to another of our domains (FFC -> ffcmail@robertpowell.com, RP 1 Dec 2026)
+                # only if that domain publishes the authorisation record receivers look for (RFC 7489 7.1).
+                if not dom.endswith(n) and "v=DMARC1" not in " ".join(dig("TXT", f"{n}._report._dmarc.{dom}", "@" + RESOLVER)):
+                    bad("DMARC", f"report address {a} is on another domain that has not authorised it")
+        done("DMARC", "reject, subdomains reject, report address valid")
 
         if nomail:
             if not any(r["name"] == "*._domainkey." + n for r in rs):
