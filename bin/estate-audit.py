@@ -49,9 +49,6 @@ SPF_KNOWN = {"ip4:178.62.75.145", "ip4:188.166.137.38", "ip6:2a03:b0c0:1:e0:0:1:
 # Known and accepted: (zone regex, message regex, why). These show in the weekly report as accepted,
 # never as failures. Delete a line when its reason goes away.
 ACCEPTED = [
-    # FFC-42: Resend is the receipts app's documented fallback mail provider (MailProvider.php).
-    (r"fleetfootclinic\.co\.uk", r"MX on unexpected name send\.fleetfootclinic\.co\.uk", "Resend, the receipts app's fallback mail provider"),
-    (r"fleetfootclinic\.co\.uk", r"resend\._domainkey\.fleetfootclinic\.co\.uk", "Resend's DKIM key (their format, 1024-bit)"),
     (r"fleetfootclinic\.(co\.)?uk", r"unrecognised TXT at fleetfootclinic\.(co\.)?uk: \"google-site-verification", "Google Search Console ownership record"),
     (r"robertpowell\.com", r"veritypowell\.robertpowell\.com: no HSTS", "cPanel scaffolding hosts for Verity's sites"),
     # 2 Dec 2026: all three servers share DigitalOcean's 2a03:b0c0:1:e0::/64 with other customers, and Spamhaus
