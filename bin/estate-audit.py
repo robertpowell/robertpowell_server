@@ -17,7 +17,7 @@ Usage:  estate-audit.py            the cron run (rules above)
                                    emails the problems while there are any, and on the first clean run
                                    emails the full all-clear report and removes that cron file.
 """
-import datetime, email.utils, html, json, re, socket, ssl, subprocess, sys, time, urllib.request
+import datetime, email.utils, html, ipaddress, json, re, socket, ssl, subprocess, sys, time, urllib.request
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -28,6 +28,7 @@ STATE = "/var/lib/estate-audit/last.json"
 RESOLVER = "1.1.1.1"
 FOLLOWUP_CRON = "/etc/cron.d/estate-audit-followup"   # temporary hourly re-check, removes itself (see --follow-up)
 RECHECK_AFTER = 180          # seconds before failures are re-tested, so a blip is not reported
+SPAMHAUS_KEY_FILE = "/etc/spamhaus-dqs.key"   # Spamhaus Data Query Service key (root only, not in git)
 CERT_MIN_DAYS = 14           # Let's Encrypt renews at 30 days left; under 14 means renewal is failing
 
 # Zones left out entirely (RP, 25 Nov 2026: Verity's domain is not ours to tidy yet).
@@ -53,6 +54,9 @@ ACCEPTED = [
     (r"fleetfootclinic\.co\.uk", r"resend\._domainkey\.fleetfootclinic\.co\.uk", "Resend's DKIM key (their format, 1024-bit)"),
     (r"fleetfootclinic\.(co\.)?uk", r"unrecognised TXT at fleetfootclinic\.(co\.)?uk: \"google-site-verification", "Google Search Console ownership record"),
     (r"robertpowell\.com", r"veritypowell\.robertpowell\.com: no HSTS", "cPanel scaffolding hosts for Verity's sites"),
+    # 2 Dec 2026: all three servers share DigitalOcean's 2a03:b0c0:1:e0::/64 with other customers, and Spamhaus
+    # lists IPv6 by /64. Mail leaves over IPv4 only. Only "XBL alone" is accepted: any other list fails.
+    (r".*", r"^2a03:b0c0:1:e0:\S+ \(.*\) is on Spamhaus XBL$", "DigitalOcean's shared IPv6 block is on Spamhaus XBL (mail leaves over IPv4 only)"),
 ]
 
 TOKEN = [l.split("=", 1)[1].strip() for l in open(CF_INI) if "dns_cloudflare_api_token" in l][0]
@@ -73,6 +77,48 @@ def sh(*a, t=20):
 
 def dig(*a):
     return [l for l in sh("dig", "+short", "+time=4", "+tries=2", *a).split("\n") if l]
+
+
+SPAMHAUS_LISTS = {"127.0.0.2": "SBL", "127.0.0.3": "CSS", "127.0.0.4": "XBL", "127.0.0.9": "DROP",
+                  "127.0.0.10": "PBL", "127.0.0.11": "PBL"}
+_spamhaus = {}
+
+
+def spamhaus(name, zone):
+    """Look `name` up in Spamhaus `zone` ("zen" for addresses, "dbl" for domains) with the DQS key.
+    -> list of return codes ([] = not listed), or None when the lookup itself failed. Cached per run.
+    A listing is NOERROR with A records, clean is NXDOMAIN; anything else is a failed lookup, never 'clean'."""
+    if (name, zone) in _spamhaus:
+        return _spamhaus[(name, zone)]
+    try:
+        key = open(SPAMHAUS_KEY_FILE).read().strip()
+    except OSError:
+        return None
+    if zone == "zen":
+        ip = ipaddress.ip_address(name)
+        q = ".".join(reversed(str(ip).split("."))) if ip.version == 4 else ".".join(reversed(ip.exploded.replace(":", "")))
+    else:
+        q = name
+    res = None
+    for _ in range(4):
+        out = sh("dig", "+time=4", "+tries=1", f"{q}.{key}.{zone}.dq.spamhaus.net", "A")
+        m = re.search(r"status: ([A-Z]+)", out)
+        if m and m.group(1) == "NXDOMAIN":
+            res = []
+            break
+        if m and m.group(1) == "NOERROR":
+            codes = re.findall(r"[ \t]IN[ \t]+A[ \t]+(\d[\d.]+)", out)
+            if codes and not any(c.startswith("127.255.") for c in codes):
+                res = sorted(codes)
+                break
+        time.sleep(1)
+    _spamhaus[(name, zone)] = res
+    return res
+
+
+def spamhaus_working():
+    """The service's own test points: 127.0.0.2 must be listed and 127.0.0.1 must be clean."""
+    return bool(spamhaus("127.0.0.2", "zen")) and spamhaus("127.0.0.1", "zen") == []
 
 
 def web(host):
@@ -281,6 +327,34 @@ def audit():
                 bad("TLS-RPT", "no TLS reporting record")
             done("TLS-RPT", "published")
 
+        # --- blocklists (Spamhaus): the domain itself, and every one of our servers this zone points at
+        if not spamhaus_working():
+            bad("Blocklist", "Spamhaus lookup is not working (key or service), so listings would go unseen")
+        else:
+            d = spamhaus(n, "dbl")
+            if d is None:
+                bad("Blocklist", f"Spamhaus lookup failed for {n}")
+            elif d:
+                bad("Blocklist", f"{n} is on the Spamhaus domain blocklist ({', '.join(d)})")
+            addrs = set()
+            for r in rs:
+                if r["type"] in ("A", "AAAA"):
+                    try:
+                        a = str(ipaddress.ip_address(r["content"]))
+                    except ValueError:
+                        continue
+                    box = {str(ipaddress.ip_address(k)): v for k, v in BOXES.items()}.get(a)
+                    if box and box != "cPanel":
+                        addrs.add((a, box))
+            for a, box in sorted(addrs):
+                c = spamhaus(a, "zen")
+                if c is None:
+                    bad("Blocklist", f"Spamhaus lookup failed for {a} ({box})")
+                elif c:
+                    lists = sorted({SPAMHAUS_LISTS.get(x, x) for x in c})
+                    bad("Blocklist", f"{a} ({box}) is on Spamhaus {', '.join(lists)}")
+        done("Blocklist", "domain and its server addresses not on Spamhaus")
+
         # --- record hygiene
         for r in rs:
             if r["type"] not in ("A", "AAAA", "CNAME", "MX", "TXT", "CAA"):
@@ -313,7 +387,7 @@ def classify(rows):
     return f, a, p
 
 
-AREAS = ["Zone", "DNSSEC", "CAA", "Web", "IPv6", "Certificates", "MX", "SPF", "DMARC", "DKIM", "MTA-STS", "TLS-RPT", "Named hosts", "Records"]
+AREAS = ["Zone", "DNSSEC", "CAA", "Web", "IPv6", "Certificates", "MX", "SPF", "DMARC", "DKIM", "MTA-STS", "TLS-RPT", "Named hosts", "Blocklist", "Records"]
 
 
 def render(rows, zones, weekly):
