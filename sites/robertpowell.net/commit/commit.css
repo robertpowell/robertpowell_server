@@ -1,0 +1,18 @@
+/* Confirm page for the uncommitted-work alert (commit-alert). External on purpose: see index.php. */
+body{font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f1f5f9;color:#0f172a;margin:0;padding:16px}
+main{background:#fff;border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.container{max-width:640px;margin:0 auto}
+.header{padding:4px 4px 12px}
+.header h1{font-size:20px;margin:0 0 2px}
+.header p{color:#475569;margin:0}
+p.sub{color:#475569;margin:0 0 16px}
+.section-title{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#475569;margin:18px 0 6px}
+ul{list-style:none;margin:0;padding:0;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
+li{padding:3px 0;border-bottom:1px solid #e2e8f0}
+input{width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #94a3b8;border-radius:8px}
+textarea{width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #94a3b8;border-radius:8px;min-height:70px}
+button{width:100%;margin-top:12px;padding:14px;font:600 17px/1 inherit;color:#fff;background:#15803d;border:0;border-radius:8px}
+.box{padding:12px;border-radius:8px;margin:12px 0}
+.ok{background:#dcfce7;color:#14532d}.bad{background:#fee2e2;color:#7f1d1d}.wait{background:#fef9c3;color:#713f12}
+pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;background:#f8fafc;padding:10px;border-radius:8px}
+small{color:#64748b}

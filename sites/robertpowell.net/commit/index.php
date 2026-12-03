@@ -7,7 +7,11 @@
 // web server cannot read its hash. Three wrong PINs and the link stops working. No cookies, no scripts, not tracked.
 const CA_STATE = '/var/lib/commit-alert';
 
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+// Styles live in commit.css, never in the page: ropo.uk's vhost sends "style-src 'self'" and
+// inline styles are dropped there (the page rendered bare, 3 Dec 2026).
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+// Optional per-box look: theme.php beside this file returns ['css' => [extra sheets], 'logo' => '/img/x.jpg'].
+$theme = is_file(__DIR__ . '/theme.php') ? (array)(include __DIR__ . '/theme.php') : [];
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: no-referrer');
 header('Cache-Control: no-store');
@@ -70,48 +74,36 @@ $tries = min(40, max(0, (int)($_GET['n'] ?? 0)));
 <meta name="robots" content="noindex, nofollow">
 <?php if ($waiting && $tries < 40): ?><meta http-equiv="refresh" content="3;url=/commit/?t=<?= h($token) ?>&amp;w=1&amp;f=<?= $seen ?>&amp;n=<?= $tries + 1 ?>"><?php endif; ?>
 <title>Commit</title>
-<style>
-body{font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f1f5f9;color:#0f172a;margin:0;padding:16px}
-main{max-width:640px;margin:0 auto;background:#fff;border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
-h1{font-size:20px;margin:0 0 4px}
-p.sub{color:#475569;margin:0 0 16px}
-h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#475569;margin:18px 0 6px}
-ul{list-style:none;margin:0;padding:0;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
-li{padding:3px 0;border-bottom:1px solid #e2e8f0}
-input{width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #94a3b8;border-radius:8px}
-textarea{width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #94a3b8;border-radius:8px;min-height:70px}
-button{width:100%;margin-top:12px;padding:14px;font:600 17px/1 inherit;color:#fff;background:#15803d;border:0;border-radius:8px}
-.box{padding:12px;border-radius:8px;margin:12px 0}
-.ok{background:#dcfce7;color:#14532d}.bad{background:#fee2e2;color:#7f1d1d}.wait{background:#fef9c3;color:#713f12}
-pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;background:#f8fafc;padding:10px;border-radius:8px}
-small{color:#64748b}
-</style></head><body><main>
-<h1><?= h(($done ? $result['host'] ?? '' : $pending['host'] ?? '')) ?> server</h1>
+<?php foreach ((array)($theme['css'] ?? []) as $sheet): ?><link rel="stylesheet" href="<?= h($sheet) ?>">
+<?php endforeach; ?><link rel="stylesheet" href="/commit/commit.css?v=<?= (int)@filemtime(__DIR__ . '/commit.css') ?>"></head><body><div class="container">
+<div class="header"><?php if (!empty($theme['logo'])): ?><img src="<?= h($theme['logo']) ?>" alt=""><?php endif; ?>
+<h1>Commit</h1><p><?= h($want) ?> server</p></div>
+<main>
 <?php if ($done): ?>
   <?php if ($result['ok']): ?>
     <div class="box ok"><strong>Committed and pushed<?= $result['head'] !== '' ? ': ' . h($result['head']) : '' ?></strong><br>The box and GitHub now match.</div>
   <?php else: ?>
     <div class="box bad"><strong>The commit did not complete.</strong><?php if (!empty($result['left'])): ?><br>Still out of sync: <?= h($result['left']) ?><?php endif; ?></div>
   <?php endif; ?>
-  <h2>Message</h2><p><?= h($result['message']) ?></p>
-  <h2>Output</h2><pre><?= h($result['output']) ?></pre>
+  <div class="section-title">Message</div><p><?= h($result['message']) ?></p>
+  <div class="section-title">Output</div><pre><?= h($result['output']) ?></pre>
 <?php elseif ($waiting): ?>
   <div class="box wait"><strong>Committing...</strong><br><?= $tries < 40 ? 'This page refreshes by itself.' : 'This is taking longer than expected. A Pushover will follow with the outcome.' ?></div>
 <?php else: ?>
   <?php if ($wrong): ?><div class="box bad"><strong>Wrong PIN.</strong> <?= max(0, 3 - $fails) ?> attempt<?= 3 - $fails === 1 ? '' : 's' ?> left before this link stops working. Nothing was committed.</div><?php endif; ?>
   <p class="sub"><?= h($pending['summary']) ?>. Checked <?= h(date('H:i', (int)$pending['created'])) ?> UTC.</p>
   <?php if (!empty($pending['behind'])): ?><div class="box wait">GitHub is <?= (int)$pending['behind'] ?> commit(s) ahead of this box. They are pulled in first; if that cannot be done cleanly nothing is committed.</div><?php endif; ?>
-  <?php if (!empty($pending['live'])): ?><h2>Live files that differ from the checkout</h2><ul><?php foreach ($pending['live'] as $f): ?><li><?= h($f) ?></li><?php endforeach; ?></ul><?php endif; ?>
-  <?php if (!empty($pending['dirty'])): ?><h2>Changed files (M changed, ?? new, D deleted)</h2><ul><?php foreach ($pending['dirty'] as $f): ?><li><?= h($f) ?></li><?php endforeach; ?></ul><?php endif; ?>
-  <?php if (!empty($pending['ahead'])): ?><h2>Not pushed</h2><p><?= (int)$pending['ahead'] ?> commit(s) waiting to go to GitHub.</p><?php endif; ?>
+  <?php if (!empty($pending['live'])): ?><div class="section-title">Live files that differ from the checkout</div><ul><?php foreach ($pending['live'] as $f): ?><li><?= h($f) ?></li><?php endforeach; ?></ul><?php endif; ?>
+  <?php if (!empty($pending['dirty'])): ?><div class="section-title">Changed files (M changed, ?? new, D deleted)</div><ul><?php foreach ($pending['dirty'] as $f): ?><li><?= h($f) ?></li><?php endforeach; ?></ul><?php endif; ?>
+  <?php if (!empty($pending['ahead'])): ?><div class="section-title">Not pushed</div><p><?= (int)$pending['ahead'] ?> commit(s) waiting to go to GitHub.</p><?php endif; ?>
   <form method="post" action="/commit/">
     <input type="hidden" name="t" value="<?= h($token) ?>">
-    <h2>Commit message</h2>
+    <div class="section-title">Commit message</div>
     <textarea name="message" maxlength="200" required><?= h($pending['message']) ?></textarea>
-    <h2>PIN</h2>
+    <div class="section-title">PIN</div>
     <input type="password" name="pin" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" required>
     <button type="submit">Commit and push</button>
   </form>
   <p><small>Commits whatever has changed at the moment you press the button. This link works once and expires 24 hours after the alert.</small></p>
 <?php endif; ?>
-</main></body></html>
+</main></div></body></html>
