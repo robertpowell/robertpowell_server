@@ -13,6 +13,13 @@
   commit-alert status          Print what `check` would report. Sends nothing.
   commit-alert set-pin         Set or change the PIN the page asks for (typed twice, not shown).
 
+Settings: /etc/commit-alert.json. Two kinds of box:
+  "mode": "mirror"  one checkout that mirrors the live files (robertpowell.net, /srv/rp-server):
+                    pull-live.sh shows what changed, commit-live.sh commits and pushes it.
+  "mode": "repos"   the code is worked on in place in one or more git checkouts (ropo.uk, FFC):
+                    reports changed TRACKED files and unpushed commits; the button runs
+                    `git add -u`, commit and push in each. Never pulls, never adds new files.
+
 How the pieces fit: the page (PHP, www-data) can only READ pending.json / result.json and
 WRITE a small request file. It never runs anything. This script (root) does the work, and
 checks the token again itself. The link is 256 random bits, works once, and expires after
@@ -27,16 +34,19 @@ import hashlib, json, os, re, secrets, subprocess, sys, time, urllib.parse, urll
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-REPO = "/srv/rp-server"
+CONF = json.load(open("/etc/commit-alert.json"))
+MODE = CONF["mode"]
+REPO = CONF.get("mirror_repo", "")
+REPOS = CONF.get("repos", [])          # [[name, path, branch], ...]
 STATE = "/var/lib/commit-alert"
 REQS = STATE + "/requests"
 PENDING = STATE + "/pending.json"
 RESULT = STATE + "/result.json"
-CREDS = "/etc/reboot-manager-pushover.env"
+CREDS = CONF["pushover_env"]
 PINFILE = "/etc/commit-alert.pin"
 PIN_TRIES = 3
-URL = "https://robertpowell.net/commit/?t="
-HOST = "robertpowell.net"
+URL = CONF["url"]
+HOST = CONF["host"]
 TTL = 24 * 3600
 WWW_GID = __import__("grp").getgrnam("www-data").gr_gid
 
@@ -82,20 +92,64 @@ def write_json(path, obj):
 
 
 def state():
-    """What is out of sync between the live files, the checkout and GitHub."""
-    g = ["git", "-C", REPO]
-    sh(g + ["fetch", "--quiet"], 30)
-    # pull-live.sh mirrors the live files into the checkout (it touches nothing live), so new
-    # and deleted live files show up in `git status` too, which deploy.sh's dry run cannot see.
-    sh(["bash", REPO + "/pull-live.sh"], 120)
-    live = []
-    _, dirty = sh(g + ["status", "--porcelain", "--untracked-files=all"])
-    dirty = [ln.strip() for ln in dirty.splitlines() if ln.strip()]
-    _, ahead = sh(g + ["rev-list", "--count", "origin/main..main"])
-    _, behind = sh(g + ["rev-list", "--count", "main..origin/main"])
-    return {"live": live, "dirty": dirty,
-            "ahead": int(ahead) if ahead.isdigit() else 0,
-            "behind": int(behind) if behind.isdigit() else 0}
+    """What is out of sync between the box and GitHub."""
+    if MODE == "mirror":
+        g = ["git", "-C", REPO]
+        sh(g + ["fetch", "--quiet"], 30)
+        # pull-live.sh mirrors the live files into the checkout (it touches nothing live), so new
+        # and deleted live files show up in `git status` too.
+        sh(["bash", REPO + "/pull-live.sh"], 120)
+        _, dirty = sh(g + ["status", "--porcelain", "--untracked-files=all"])
+        _, ahead = sh(g + ["rev-list", "--count", "origin/main..main"])
+        _, behind = sh(g + ["rev-list", "--count", "main..origin/main"])
+        return {"dirty": [ln.strip() for ln in dirty.splitlines() if ln.strip()],
+                "ahead": int(ahead) if ahead.isdigit() else 0,
+                "behind": int(behind) if behind.isdigit() else 0, "per": []}
+    st = {"dirty": [], "ahead": 0, "behind": 0, "per": []}
+    for name, path, branch in REPOS:
+        g = ["git", "-C", path]
+        if not os.path.isdir(path + "/.git"):
+            continue
+        sh(g + ["fetch", "--quiet", "origin", branch], 30)     # updates origin/<branch> only
+        _, dirty = sh(g + ["status", "--porcelain", "--untracked-files=no"])
+        dirty = [ln.strip() for ln in dirty.splitlines() if ln.strip()]
+        _, ahead = sh(g + ["rev-list", "--count", f"origin/{branch}..HEAD"])
+        _, behind = sh(g + ["rev-list", "--count", f"HEAD..origin/{branch}"])
+        ahead, behind = (int(x) if x.isdigit() else 0 for x in (ahead, behind))
+        st["dirty"] += [f"{name}: {ln}" for ln in dirty]
+        st["ahead"] += ahead
+        st["behind"] += behind
+        st["per"].append({"name": name, "path": path, "branch": branch,
+                          "dirty": len(dirty), "ahead": ahead})
+    return st
+
+
+def commit(msg):
+    """(rc, output). mirror: commit-live.sh. repos: add -u, commit, push; never pull."""
+    if MODE == "mirror":
+        rc, out = sh([REPO + "/commit-live.sh", msg], 300, cwd=REPO)
+        if rc == 0:                 # commits made earlier but never pushed
+            _, ahead = sh(["git", "-C", REPO, "rev-list", "--count", "origin/main..main"])
+            if ahead.isdigit() and int(ahead):
+                rc, out2 = sh(["git", "-C", REPO, "push", "--quiet"], 120)
+                out += "\n" + (out2 or "Pushed the earlier commits.")
+        return rc, out
+    worst, lines = 0, []
+    for r in state()["per"]:
+        if not (r["dirty"] or r["ahead"]):
+            continue
+        g = ["git", "-C", r["path"]]
+        rc = 0
+        if r["dirty"]:
+            sh(g + ["add", "-u"])
+            rc, out = sh(g + ["commit", "--quiet", "-m", msg])
+            lines.append(f"{r['name']}: " + ("committed " + sh(g + ["rev-parse", "--short", "HEAD"])[1]
+                                              if rc == 0 else "COMMIT FAILED: " + out))
+        if rc == 0:
+            rc, out = sh(g + ["push", "--quiet", "origin", f"HEAD:{r['branch']}"], 120)
+            lines.append(f"{r['name']}: " + ("pushed" if rc == 0 else "PUSH FAILED: " + out))
+        worst = worst or rc
+    return worst, "\n".join(lines) or "Nothing to commit."
 
 
 def summary(st):
@@ -111,7 +165,7 @@ def cmd_check(force):
     if not force and datetime.now(ZoneInfo("Europe/London")).hour != 17:
         return
     st = state()
-    if not (st["live"] or st["dirty"] or st["ahead"]):
+    if not (st["dirty"] or st["ahead"]):
         for p in (PENDING,):
             if os.path.exists(p):
                 os.remove(p)
@@ -123,7 +177,7 @@ def cmd_check(force):
     write_json(PENDING, {
         "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
         "created": int(time.time()), "expires": int(time.time()) + TTL,
-        "summary": summary(st), "live": st["live"][:200], "dirty": st["dirty"][:200],
+        "host": HOST, "summary": summary(st), "live": [], "dirty": st["dirty"][:200],
         "ahead": st["ahead"], "behind": st["behind"],
         "message": f"Live changes on {HOST}, {today:%-d %b %Y}",
     })
@@ -210,22 +264,17 @@ def cmd_run():
         os.remove(PENDING)          # one use only, whatever happens next
         pend = None
         log(f"committing: {msg}")
-        rc, out = sh([REPO + "/commit-live.sh", msg], 300, cwd=REPO)
-        if rc == 0:                 # commits made earlier but never pushed
-            _, ahead = sh(["git", "-C", REPO, "rev-list", "--count", "origin/main..main"])
-            if ahead.isdigit() and int(ahead):
-                rc, out2 = sh(["git", "-C", REPO, "push", "--quiet"], 120)
-                out += "\n" + (out2 or "Pushed the earlier commits.")
+        rc, out = commit(msg)
         after = state()
-        clean = not (after["live"] or after["dirty"] or after["ahead"])
+        clean = not (after["dirty"] or after["ahead"])
         ok = rc == 0 and clean
-        _, head = sh(["git", "-C", REPO, "rev-parse", "--short", "HEAD"])
-        write_json(RESULT, {"token_sha256": th, "when": int(time.time()), "ok": ok,
+        head = sh(["git", "-C", REPO, "rev-parse", "--short", "HEAD"])[1] if MODE == "mirror" else ""
+        write_json(RESULT, {"host": HOST, "token_sha256": th, "when": int(time.time()), "ok": ok,
                             "head": head, "message": msg, "output": out[-3000:],
                             "left": summary(after)})
         log(("OK " if ok else "FAILED ") + out.replace("\n", " | ")[-400:])
         if ok:
-            pushover(f"{HOST}: committed {head}", f"{msg}\nLive, checkout and GitHub now match.")
+            pushover(f"{HOST}: committed {head}".rstrip(), f"{msg}\n{out[-500:]}\nThe box and GitHub now match.")
         else:
             pushover(f"{HOST}: commit did NOT complete",
                      (out[-600:] or "no output") + (f"\nStill out of sync: {summary(after)}" if not clean else ""))
@@ -242,7 +291,7 @@ def main():
     elif a[:1] == ["status"]:
         st = state()
         print(summary(st) or "In sync.")
-        for ln in st["live"] + st["dirty"]:
+        for ln in st["dirty"]:
             print("  " + ln)
     else:
         sys.exit(__doc__)

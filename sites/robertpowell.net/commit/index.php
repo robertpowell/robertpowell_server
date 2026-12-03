@@ -16,7 +16,7 @@ header('X-Robots-Tag: noindex, nofollow');
 function not_found(): never {
     http_response_code(404);
     header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'");
-    readfile(__DIR__ . '/../404.html');
+    @readfile(($_SERVER['DOCUMENT_ROOT'] ?? '') . '/404.html');
     exit;
 }
 function load(string $name): ?array {
@@ -63,7 +63,7 @@ $tries = min(40, max(0, (int)($_GET['n'] ?? 0)));
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <?php if ($waiting && $tries < 40): ?><meta http-equiv="refresh" content="3;url=/commit/?t=<?= h($token) ?>&amp;w=1&amp;f=<?= $seen ?>&amp;n=<?= $tries + 1 ?>"><?php endif; ?>
-<title>Commit - robertpowell.net</title>
+<title>Commit</title>
 <style>
 body{font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f1f5f9;color:#0f172a;margin:0;padding:16px}
 main{max-width:640px;margin:0 auto;background:#fff;border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
@@ -80,10 +80,10 @@ button{width:100%;margin-top:12px;padding:14px;font:600 17px/1 inherit;color:#ff
 pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;background:#f8fafc;padding:10px;border-radius:8px}
 small{color:#64748b}
 </style></head><body><main>
-<h1>robertpowell.net server</h1>
+<h1><?= h(($done ? $result['host'] ?? '' : $pending['host'] ?? '')) ?> server</h1>
 <?php if ($done): ?>
   <?php if ($result['ok']): ?>
-    <div class="box ok"><strong>Committed and pushed: <?= h($result['head']) ?></strong><br>Live files, the checkout and GitHub now match.</div>
+    <div class="box ok"><strong>Committed and pushed<?= $result['head'] !== '' ? ': ' . h($result['head']) : '' ?></strong><br>The box and GitHub now match.</div>
   <?php else: ?>
     <div class="box bad"><strong>The commit did not complete.</strong><?php if (!empty($result['left'])): ?><br>Still out of sync: <?= h($result['left']) ?><?php endif; ?></div>
   <?php endif; ?>
@@ -106,6 +106,6 @@ small{color:#64748b}
     <input type="password" name="pin" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" required>
     <button type="submit">Commit and push</button>
   </form>
-  <p><small>Commits whatever is live at the moment you press the button. This link works once and expires 24 hours after the alert.</small></p>
+  <p><small>Commits whatever has changed at the moment you press the button. This link works once and expires 24 hours after the alert.</small></p>
 <?php endif; ?>
 </main></body></html>

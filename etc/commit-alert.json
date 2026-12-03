@@ -1,0 +1,7 @@
+{
+  "host": "robertpowell.net",
+  "url": "https://robertpowell.net/commit/?t=",
+  "pushover_env": "/etc/reboot-manager-pushover.env",
+  "mode": "mirror",
+  "mirror_repo": "/srv/rp-server"
+}
