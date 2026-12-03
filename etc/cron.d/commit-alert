@@ -1,0 +1,5 @@
+# 17:00 UK time: Pushover with a Commit link if live work on this box is not in GitHub (3 Dec 2026).
+# Runs at 16:00 and 17:00 UTC; the script acts only when it is 17:00 in London. Silent when in sync.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 16,17 * * * root /usr/local/sbin/commit-alert check >> /var/log/commit-alert.log 2>&1

@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""17:00 "uncommitted work" alert with a Commit link (3 Dec 2026).
+
+  commit-alert check [--now]   If live files differ from /srv/rp-server, or the checkout has
+                               uncommitted / unpushed work, send ONE Pushover with a one-time
+                               link to https://robertpowell.net/commit/. Silent when in sync.
+                               Cron calls it at 16:00 and 17:00 UTC; it only acts when it is
+                               17:00 in London (so it follows summer time). --now skips that.
+  commit-alert run             Started by commit-alert.path when the web page drops a request
+                               into /var/lib/commit-alert/requests. Checks the token, runs
+                               commit-live.sh with the message from the page, pushes, and
+                               sends a Pushover with the outcome.
+  commit-alert status          Print what `check` would report. Sends nothing.
+
+How the pieces fit: the page (PHP, www-data) can only READ pending.json / result.json and
+WRITE a small request file. It never runs anything. This script (root) does the work, and
+checks the token again itself. The link is 256 random bits, works once, and expires after
+24 hours; only its SHA-256 is stored on disk.
+Pushover credentials: /etc/reboot-manager-pushover.env (the reboot-manager's file).
+"""
+import hashlib, json, os, re, secrets, subprocess, sys, time, urllib.parse, urllib.request
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+REPO = "/srv/rp-server"
+STATE = "/var/lib/commit-alert"
+REQS = STATE + "/requests"
+PENDING = STATE + "/pending.json"
+RESULT = STATE + "/result.json"
+CREDS = "/etc/reboot-manager-pushover.env"
+URL = "https://robertpowell.net/commit/?t="
+HOST = "robertpowell.net"
+TTL = 24 * 3600
+WWW_GID = __import__("grp").getgrnam("www-data").gr_gid
+
+
+def log(msg):
+    print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}", flush=True)
+
+
+def sh(cmd, timeout=120, cwd=None):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd,
+                           env={**os.environ, "HOME": "/root"})
+        return p.returncode, (p.stdout + p.stderr).strip()
+    except Exception as e:
+        return 1, str(e)
+
+
+def pushover(title, message, url=None, url_title=None):
+    try:
+        creds = dict(l.strip().split("=", 1) for l in open(CREDS) if "=" in l and not l.startswith("#"))
+        f = {"token": creds["PUSHOVER_TOKEN"].strip("'\""), "user": creds["PUSHOVER_USER"].strip("'\""),
+             "title": title, "message": message[:1024]}
+        if url:
+            f["url"], f["url_title"] = url, url_title or "Open"
+        with urllib.request.urlopen("https://api.pushover.net/1/messages.json",
+                                    data=urllib.parse.urlencode(f).encode(), timeout=20) as r:
+            ok = json.load(r).get("status") == 1
+        log(f"pushover {'sent' if ok else 'REJECTED'}: {title}")
+        return ok
+    except Exception as e:
+        log(f"pushover FAILED ({type(e).__name__}): {title}")
+        return False
+
+
+def write_json(path, obj):
+    """Atomic, root:www-data 640 (the page reads it, cannot change it)."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(obj, fh)
+    os.chown(tmp, 0, WWW_GID)
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, path)
+
+
+def state():
+    """What is out of sync between the live files, the checkout and GitHub."""
+    g = ["git", "-C", REPO]
+    sh(g + ["fetch", "--quiet"], 30)
+    # pull-live.sh mirrors the live files into the checkout (it touches nothing live), so new
+    # and deleted live files show up in `git status` too, which deploy.sh's dry run cannot see.
+    sh(["bash", REPO + "/pull-live.sh"], 120)
+    live = []
+    _, dirty = sh(g + ["status", "--porcelain", "--untracked-files=all"])
+    dirty = [ln.strip() for ln in dirty.splitlines() if ln.strip()]
+    _, ahead = sh(g + ["rev-list", "--count", "origin/main..main"])
+    _, behind = sh(g + ["rev-list", "--count", "main..origin/main"])
+    return {"live": live, "dirty": dirty,
+            "ahead": int(ahead) if ahead.isdigit() else 0,
+            "behind": int(behind) if behind.isdigit() else 0}
+
+
+def summary(st):
+    parts = []
+    if st["dirty"]:
+        parts.append(f"{len(st['dirty'])} uncommitted change{'s' if len(st['dirty']) != 1 else ''}")
+    if st["ahead"]:
+        parts.append(f"{st['ahead']} commit{'s' if st['ahead'] != 1 else ''} not pushed")
+    return ", ".join(parts)
+
+
+def cmd_check(force):
+    if not force and datetime.now(ZoneInfo("Europe/London")).hour != 17:
+        return
+    st = state()
+    if not (st["live"] or st["dirty"] or st["ahead"]):
+        for p in (PENDING,):
+            if os.path.exists(p):
+                os.remove(p)
+        log("in sync, nothing to send")
+        return
+    token = secrets.token_hex(32)
+    names = st["dirty"]
+    today = datetime.now(ZoneInfo("Europe/London"))
+    write_json(PENDING, {
+        "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+        "created": int(time.time()), "expires": int(time.time()) + TTL,
+        "summary": summary(st), "live": st["live"][:200], "dirty": st["dirty"][:200],
+        "ahead": st["ahead"], "behind": st["behind"],
+        "message": f"Live changes on {HOST}, {today:%-d %b %Y}",
+    })
+    body = summary(st) + ".\n" + "\n".join(names[:6])
+    if len(names) > 6:
+        body += f"\n(+{len(names) - 6} more)"
+    if st["behind"]:
+        body += f"\nNote: GitHub is {st['behind']} ahead of this box."
+    pushover(f"{HOST}: uncommitted work", body, URL + token, "Review and commit")
+
+
+def clean_message(m):
+    m = re.sub(r"[\x00-\x1f\x7f]+", " ", str(m)).strip()
+    return m[:200]
+
+
+def cmd_run():
+    try:
+        pend = json.load(open(PENDING))
+    except Exception:
+        pend = None
+    for name in sorted(os.listdir(REQS)):
+        path = os.path.join(REQS, name)
+        try:
+            if os.path.islink(path) or os.path.getsize(path) > 4096:
+                raise ValueError("bad request file")
+            req = json.load(open(path))
+        except Exception as e:
+            log(f"request {name} unreadable: {e}")
+            req = None
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        if not req or not pend:
+            continue
+        th = hashlib.sha256(str(req.get("token", "")).encode()).hexdigest()
+        if not secrets.compare_digest(th, pend["token_sha256"]) or time.time() > pend["expires"]:
+            log("request with a wrong or expired token ignored")
+            continue
+        msg = clean_message(req.get("message", "")) or pend["message"]
+        os.remove(PENDING)          # one use only, whatever happens next
+        pend = None
+        log(f"committing: {msg}")
+        rc, out = sh([REPO + "/commit-live.sh", msg], 300, cwd=REPO)
+        if rc == 0:                 # commits made earlier but never pushed
+            _, ahead = sh(["git", "-C", REPO, "rev-list", "--count", "origin/main..main"])
+            if ahead.isdigit() and int(ahead):
+                rc, out2 = sh(["git", "-C", REPO, "push", "--quiet"], 120)
+                out += "\n" + (out2 or "Pushed the earlier commits.")
+        after = state()
+        clean = not (after["live"] or after["dirty"] or after["ahead"])
+        ok = rc == 0 and clean
+        _, head = sh(["git", "-C", REPO, "rev-parse", "--short", "HEAD"])
+        write_json(RESULT, {"token_sha256": th, "when": int(time.time()), "ok": ok,
+                            "head": head, "message": msg, "output": out[-3000:],
+                            "left": summary(after)})
+        log(("OK " if ok else "FAILED ") + out.replace("\n", " | ")[-400:])
+        if ok:
+            pushover(f"{HOST}: committed {head}", f"{msg}\nLive, checkout and GitHub now match.")
+        else:
+            pushover(f"{HOST}: commit did NOT complete",
+                     (out[-600:] or "no output") + (f"\nStill out of sync: {summary(after)}" if not clean else ""))
+
+
+def main():
+    a = sys.argv[1:]
+    if a[:1] == ["check"]:
+        cmd_check("--now" in a)
+    elif a[:1] == ["run"]:
+        cmd_run()
+    elif a[:1] == ["status"]:
+        st = state()
+        print(summary(st) or "In sync.")
+        for ln in st["live"] + st["dirty"]:
+            print("  " + ln)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,10 @@
+# Starts commit-alert.service when the confirm page (robertpowell.net/commit/) queues a request.
+[Unit]
+Description=Watch for a commit request from the 17:00 uncommitted-work alert
+
+[Path]
+DirectoryNotEmpty=/var/lib/commit-alert/requests
+MakeDirectory=no
+
+[Install]
+WantedBy=multi-user.target
