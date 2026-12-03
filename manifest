@@ -13,12 +13,16 @@ sites/robertpowell.org/lib        | /var/www/robertpowell.org/lib               
 sites/ittybit.co.uk               | /var/www/ittybit.co.uk                         | root:root          | 755 | 644 | data/
 sites/ittybit.co.uk/lib           | /var/www/ittybit.co.uk/lib                     | root:www-data      | 750 | 640 |
 sites/jopowell.net                | /var/www/jopowell.net                          | root:root          | 755 | 644 | data/
+sites/oliverpowell.com                | /var/www/oliverpowell.com                          | root:root          | 755 | 644 | data/
 sites/jopowell.net/lib            | /var/www/jopowell.net/lib                      | root:www-data      | 750 | 640 |
+sites/oliverpowell.com/lib            | /var/www/oliverpowell.com/lib                      | root:www-data      | 750 | 640 |
 sites/mpowell.co.uk               | /var/www/mpowell.co.uk                         | root:root          | 755 | 644 |
 sites/robertpowell.com            | /var/www/robertpowell.com                      | www-data:www-data  | 755 | 644 |
 sites/mta-sts/highlyconfidential.co.uk | /var/www/mta-sts.highlyconfidential.co.uk | www-data:www-data  | 755 | 644 |
 sites/mta-sts/ittybit.co.uk       | /var/www/mta-sts.ittybit.co.uk                 | www-data:www-data  | 755 | 644 |
 sites/mta-sts/jopowell.net        | /var/www/mta-sts.jopowell.net                  | www-data:www-data  | 755 | 644 |
+sites/mta-sts/oliverpowell.com        | /var/www/mta-sts.oliverpowell.com                  | www-data:www-data  | 755 | 644 |
+sites/mta-sts/oliverpowell.net        | /var/www/mta-sts.oliverpowell.net                  | www-data:www-data  | 755 | 644 |
 sites/mta-sts/robertpowell.org    | /var/www/mta-sts.robertpowell.org              | www-data:www-data  | 755 | 644 |
 sites/mta-sts/robertpowell.com    | /var/www/mta-sts.robertpowell.com              | www-data:www-data  | 755 | 644 |
 sites/mta-sts/robertpowell.net    | /var/www/mta-sts.robertpowell.net              | www-data:www-data  | 755 | 644 |
@@ -32,14 +36,14 @@ bin                               | /usr/local/bin                              
 sbin                              | /usr/local/sbin                                | root:root          | 755 | 700 |
 etc/apache2/sites-available       | /etc/apache2/sites-available                   | root:root          | 755 | 644 | 000-default*,default-ssl*
 etc/apache2/conf-available        | /etc/apache2/conf-available                    | root:root          | 755 | 644 | only:no-gzip-contact.conf,security-no-indexes.conf
-etc/fail2ban                      | /etc/fail2ban                                  | root:root          | 755 | 644 | only:jail.local,jail.d/,jail.d/blog.local,filter.d/,filter.d/200visits.conf,filter.d/apache-block-scan-bots.conf,filter.d/apache-custom.conf,filter.d/apache-probe.conf,filter.d/apache-unavaulable.conf,filter.d/app404.conf,filter.d/blog-login.conf,filter.d/connect.conf,filter.d/geo-block.conf,filter.d/hc-contact.conf,filter.d/shellprobe.conf
+etc/fail2ban                      | /etc/fail2ban                                  | root:root          | 755 | 644 | only:jail.local,fail2ban.local,ignoreip.static,jail.d/,jail.d/10-box.local,action.d/,action.d/sendmail-common.local,filter.d/,filter.d/apache-403.conf,filter.d/apache-404.conf,filter.d/apache-auth.local,filter.d/apache-badbots.local,filter.d/apache-probe.conf,filter.d/blog-login.conf,filter.d/fileupload-abuse.conf,filter.d/fileupload-login.conf,filter.d/hc-contact.conf,filter.d/mta-sts-probe.conf
 etc/cron.d                        | /etc/cron.d                                    | root:root          | 755 | 644 | .placeholder,certbot,e2scrub_all,php,popularity-contest,sysstat
 etc/logrotate.d                   | /etc/logrotate.d                               | root:root          | 755 | 644 | only:apache2,custom-reports,reboot-manager
-etc                               | /etc                                           | root:root          | 755 | 644 | only:reboot-manager.json
+etc                               | /etc                                           | root:root          | 755 | 644 | only:reboot-manager.json,f2b-notify.conf
 etc/restic                        | /etc/restic                                    | root:root          | 755 | 644 |
 etc/postfix                       | /etc/postfix                                   | root:root          | 755 | 644 | *.db,*.proto,dynamicmaps*,makedefs.out,post-install,postfix-files*,postfix-script,sasl/
 etc/opendkim                      | /etc/opendkim                                  | root:root          | 755 | 644 | keys/
-etc/systemd/system                | /etc/systemd/system                            | root:root          | 755 | 644 | only:geoip-nftables.service,softdog.service,ropo-blog.service,ropo-blog.service.d/,ropo-blog.service.d/hardening.conf,apt-daily.timer.d/,apt-daily.timer.d/ropo-schedule.conf,apt-daily-upgrade.timer.d/,apt-daily-upgrade.timer.d/ropo-schedule.conf
+etc/systemd/system                | /etc/systemd/system                            | root:root          | 755 | 644 | only:geoip-nftables.service,fail2ban.service.d/,fail2ban.service.d/notify.conf,softdog.service,ropo-blog.service,ropo-blog.service.d/,ropo-blog.service.d/hardening.conf,apt-daily.timer.d/,apt-daily.timer.d/ropo-schedule.conf,apt-daily-upgrade.timer.d/,apt-daily-upgrade.timer.d/ropo-schedule.conf
 etc/php/8.5/fpm                   | /etc/php/8.5/fpm                               | root:root          | 755 | 644 | only:php.ini,pool.d/,pool.d/www.conf
 etc/ssh/sshd_config.d             | /etc/ssh/sshd_config.d                         | root:root          | 755 | 644 |
 etc/sysctl.d                      | /etc/sysctl.d                                  | root:root          | 755 | 644 | only:99-hardening.conf,99-protect-links.conf

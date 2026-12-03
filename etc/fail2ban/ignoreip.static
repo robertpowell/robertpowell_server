@@ -1,0 +1,21 @@
+# Static fail2ban ignoreip entries for robertpowell.net. One per line; # comments ignored.
+# f2b-update-ignoreip appends the live updown.io node addresses to these and writes
+# /etc/fail2ban/jail.d/zz-ignoreip.local. Edit THIS file (in the fail2ban-common repo,
+# boxes/robertpowell.net), never that one. Anything here is unbannable by every jail,
+# permanently: keep it short and current.
+127.0.0.1/8
+::1
+
+# This server's own addresses (self-tests over the public IPv6 got the box banned during
+# the 2026-09-05 OWASP scan)
+178.62.75.145
+188.166.137.38
+2a03:b0c0:1:e0:0:1:b4e7:8001
+
+# RoPo: home (Virgin Media); 81.129.151.215 = the old BT-era address, carried over - REVIEW
+81.103.25.79
+81.129.151.215
+
+# The Tailscale tailnet (peers are authenticated by Tailscale), added 2026-10-30
+100.64.0.0/10
+fd7a:115c:a1e0::/48

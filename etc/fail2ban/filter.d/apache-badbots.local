@@ -1,0 +1,13 @@
+# apache-badbots (.local overrides the packaged .conf's failregex; the packaged file stays
+# untouched): one hit from a scanner that announces itself = 30-day ban. Shared by the three
+# boxes (ROP-366, 2 Dec 2026); replaces robertpowell.net's apache-custom and the user-agent
+# half of FFC's apache-custom.
+#
+# NAMED SCANNERS ONLY. Generic tools (curl/, python-requests, Go-http-client, aiohttp,
+# Scrapy, Wget, PHP/, HeadlessChrome) were in the old list and are deliberately NOT here:
+# on ropo.uk they are what legitimate API clients, monitors and the NDA test rig use.
+# Matched against the user-agent field only (the last quoted field), never the request line.
+[Definition]
+badagents = 360Spider|ZmEu|Auto Spider 1\.0|zgrab|MauiBot|AspiegelBot|SemrushBot|Bytespider|libredtail|FreePBX-Scanner|l9scan|leakix\.net|TLM-Audit-Scanner|zmap|nmap|masscan|Nuclei|sqlmap|nikto|WPScan|dirbuster|gobuster|ffuf|HighPerfScanner|laratrace|LeesteeContacts|Jorgee|EmailCollector|EmailSiphon|EmailSpider
+failregex = ^(?:\S+:\d+ )?<HOST> \S+ \S+ \[[^\]]*\] "(?:GET|POST|HEAD)[^"]*" \d+ (?:\d+|-) "[^"]*" "[^"]*(?:%(badagents)s)[^"]*"$
+ignoreregex =

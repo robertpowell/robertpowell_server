@@ -1,0 +1,8 @@
+# ROP-331 (30 Oct 2026): no per-jail "started"/"stopped" emails.
+# With 21 jails every fail2ban restart sent 42 of them (367 emails on 26 Oct).
+# fail2ban itself now sends ONE notice per start/stop/restart/crash, from
+# /usr/local/sbin/f2b-notify via /etc/systemd/system/fail2ban.service.d/notify.conf.
+# Per-ban emails are unchanged here (actionban lives in sendmail-whois.conf).
+[Definition]
+actionstart =
+actionstop =

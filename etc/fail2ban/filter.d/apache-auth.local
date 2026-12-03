@@ -1,0 +1,21 @@
+# apache-auth (.local narrows the packaged filter; the packaged .conf stays untouched).
+# Shared by the three boxes (ROP-366, 2 Dec 2026). Counts REAL HTTP-authentication
+# failures only: wrong password, unknown user, bad digest nonce/realm/qop.
+#
+# Deliberately dropped from the packaged list:
+#  * "client denied by server configuration" - on our boxes that line is the geo-block
+#    and the Require-deny of dot-files, i.e. ordinary blocked traffic. 214 never-banned
+#    addresses collected it for "/" on ropo.uk in 30 days, and a visitor to a page whose
+#    images are denied would hit 3 in 10 minutes. Dot-file probes are apache-probe's job,
+#    persistent 403s are apache-403's.
+#  * the SNI/Host mismatch line (AH02032) - benign old clients and proxies (ropo.work).
+[Definition]
+failregex = ^user (?!`)<F-USER>(?:\S*|.*?)</F-USER> (?:auth(?:oriz|entic)ation failure|not found|denied by provider)\b
+            ^Authorization of user <F-USER>(?:\S*|.*?)</F-USER> to access .*? failed\b
+            ^%(auth_type)suser <F-USER>(?:\S*|.*?)</F-USER>: password mismatch\b
+            ^%(auth_type)suser `<F-USER>(?:[^']*|.*?)</F-USER>' in realm `.+' (auth(?:oriz|entic)ation failure|not found|denied by provider)\b
+            ^%(auth_type)sinvalid nonce .* received - length is not\b
+            ^%(auth_type)srealm mismatch - got `(?:[^']*|.*?)' but expected\b
+            ^%(auth_type)sunknown algorithm `(?:[^']*|.*?)' received\b
+            ^invalid qop `(?:[^']*|.*?)' received\b
+            ^%(auth_type)sinvalid nonce .*? received - user attempted time travel\b

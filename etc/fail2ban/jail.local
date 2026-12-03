@@ -1,184 +1,191 @@
-# Basic Configuration
+# fail2ban jails - ONE file for ropo.uk, robertpowell.net and FFC (ROP-366, 2 Dec 2026).
+# Managed from the fail2ban-common repo (ropo.uk:/root/fail2ban-common, GitHub branch
+# "fail2ban" of robertpowell/ropo.uk). Do not edit on a box: the daily drift check will
+# report it, and the next deploy will overwrite it. Box-specific settings (log paths,
+# the jails for apps that exist on one box only, ignoreip) live in jail.d/10-box.local
+# and jail.d/zz-ignoreip.local, which fail2ban reads AFTER this file.
+#
+# Design (RoPo's decisions A-I, 2 Dec 2026):
+#  * every jail is ban-only (nftables, ports http/https or ssh; recidive all ports).
+#    No per-ban email or Pushover anywhere (ROP-333 extended to all boxes); bans show in
+#    the 08:00 site reports and on /dashboard/security. fail2ban itself sends ONE notice
+#    when it starts, stops or crashes (f2b-notify, ROP-331).
+#  * backend = auto for every file-based jail. jail.d/defaults-debian.conf used to set
+#    "systemd" as the default, which silently blinded recidive on FFC for ten months and
+#    13 jails on ropo.uk (ROP-328). Only sshd reads the journal.
+#  * one filter file per jail, shared; filters accept both "combined" and "vhost_combined"
+#    log formats so the same filter reads every access log on every box.
+#  * the packaged jail.conf and filter.d/*.conf are never edited (.local files override).
+
 [DEFAULT]
+backend = auto
 bantime = 30d
-findtime = 600
+findtime = 1d
 maxretry = 3
-backend = systemd
-logtimezone = UTC
-mta = sendmail
-action = %(action_mw)s
+banaction = nftables
+banaction_allports = nftables[type=allports]
+action = %(action_)s
+allowipv6 = auto
+# Minimal fallback only. The real list is generated into jail.d/zz-ignoreip.local
+# (f2b-update-ignoreip on ropo.uk/.net, ffc-update-monitor-ips on FFC) and wins.
+ignoreip = 127.0.0.1/8 ::1
+# destemail / sender are set per box in jail.d/10-box.local for the record; no action uses them.
 
-# Whitelisted IPs - never ban these
-# 81.129.151.215 = admin IP
-# 178.62.75.145 188.166.137.38 2a03:b0c0:1:e0:0:1:b4e7:8001 = this server's own addresses
-#   (self-tests over the public IPv6 got the box banned during the 2026-09-05 OWASP scan)
-# 100.64.0.0/10 + fd7a:115c:a1e0::/48 = the Tailscale tailnet (peers are authenticated by Tailscale), added 2026-10-30
-# updown.io monitoring nodes (resolve ips.updown.io for updates)
-ignoreip = 127.0.0.1/8 ::1 81.129.151.215 81.103.25.79
-            100.64.0.0/10 fd7a:115c:a1e0::/48
-            178.62.75.145 188.166.137.38 2a03:b0c0:1:e0:0:1:b4e7:8001
-            45.32.74.41 104.238.136.194 192.99.37.47
-            91.121.222.175 104.238.159.87 102.212.60.78
-            135.181.102.135 45.32.107.181 45.76.104.117
-            45.63.29.207 178.63.21.176
-
-[ssh]
-# Disabled - duplicate of sshd jail which uses systemd backend
-enabled = false
-port = ssh
-filter = sshd
-logpath = /var/log/auth.log
-maxretry = 2
-
+# ---- ssh --------------------------------------------------------------------------------
 [sshd]
+# aggressive also counts pre-login drops, bad banners and key-exchange resets (ROP-330):
+# 354 more scanners in 14 days in the replay, none of them ours. 2 in a day -> 30 days.
 enabled = true
-maxretry = 2
-# 2026-10-31 (parity with ropo.uk ROP-330): aggressive also counts pre-login drops, bad banners
-# and key-exchange resets; count over a day, not 10 minutes.
+backend = systemd
 mode = aggressive
-findtime = 86400
-
-[app404]
-enabled = true
-backend = auto
-filter   = app404
-port = http,https
-logpath = /var/log/apache2/access.log
+maxretry = 2
 findtime = 1d
-maxRetry = 3
+bantime = 30d
 
-[apache-noscript]
-enabled = true
-backend = auto
-port = http,https 
-filter = apache-noscript 
-logpath = /var/log/apache2/error.log
-maxretry = 3
-
-# [apache-block-scan-bots] - REMOVED: patterns merged into apache-custom
-
-[apache-custom]
-# 2026-10-31: user-agent patterns only; all path probes are in [apache-probe] below.
-enabled  = true
-# 2026-10-24: no per-ban mail (59 bans in one minute hit Fastmail's 50/min limit on 22 Oct); see 08:00 report
-action   = %(action_)s
-backend = auto
-logpath  = /var/log/apache2/access.log
-findtime = 86400
-maxretry = 1
-
-[php-url-fopen]
-# 2026-10-31: merged into [apache-probe]
-enabled = false
-backend = auto
-port = http,https
-filter = php-url-fopen
-logpath = /var/log/apache2/access.log
-maxretry = 1
-findtime = 1d
-
-[connect]
-# 2026-10-31: merged into [apache-probe]
-enabled = false
-backend = auto
-port = http,https
-filter = connect
-logpath = /var/log/apache2/access.log
-maxretry = 1
-findtime = 1d
-action = %(action_mw)s
-
-# [geo-block] - REMOVED: geo-blocking handled by PHP check_allowed_ip.php
-
-[apache-probe]
-# 2026-10-31: ONE jail for single-hit probes on paths that are never legitimate here (.env, .git,
-# traversal, web shells, WordPress, admin consoles, appliance exploits, AI-agent/MCP probes, CONNECT,
-# non-HTTP garbage, command injection). Adopted from the ropo.uk box (ROP-329/330) with this box's
-# own patterns merged in; replaces shellprobe, connect, php-url-fopen and apache-custom's path rules.
-# Reads EVERY access log, including the vhost_combined ones that no probe jail watched before.
-# No per-ban mail (same reason as apache-custom, 2026-10-24): bans show in the daily report.
-enabled  = true
-backend  = auto
-port     = http,https
-filter   = apache-probe
-logpath  = /var/log/apache2/*access.log
-findtime = 86400
-maxretry = 1
-bantime  = 30d
-action   = %(action_)s
-
-[shellprobe]
-# Instant ban for shell/RCE probes (cgi-bin, path traversal, command injection)
-# 2026-10-31: merged into [apache-probe]
-enabled = false
-backend = auto
-port = http,https
-filter = shellprobe
-logpath = /var/log/apache2/access.log
-maxretry = 1
-findtime = 1d
-
+# ---- repeat offenders -------------------------------------------------------------------
 [recidive]
-# Ban repeat offenders across all jails for 1 year
+# 3 bans by any jail within 30 days -> a year, every port.
 enabled = true
 backend = auto
 logpath = /var/log/fail2ban.log
 banaction = %(banaction_allports)s
-bantime = 1y
-findtime = 30d
 maxretry = 3
+findtime = 30d
+bantime = 1y
+
+# ---- web: single-hit probes ---------------------------------------------------------------
+[apache-probe]
+# One request for a path or request line that is never legitimate here (.env, .git,
+# traversal, web shells, WordPress, admin consoles, appliance exploits, MCP probes,
+# CONNECT, raw TLS on port 80, command injection). Reads EVERY access log.
+# A verified Googlebot (reverse + forward DNS, 10 s limit) is never banned here: on FFC it
+# still fetches a previous tenant's WordPress upload URLs. Fakes claiming the name still are.
+enabled = true
+filter = apache-probe
+port = http,https
+logpath = /var/log/apache2/*access.log
+maxretry = 1
+findtime = 1d
+bantime = 30d
+ignorecommand = %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
+ignorecache = key="<ip>", max-count=500, max-time=1d
+
+[apache-badbots]
+# One request from a scanner that announces itself in the user agent (filter.d/apache-badbots.local).
+enabled = true
+filter = apache-badbots
+port = http,https
+logpath = /var/log/apache2/*access.log
+maxretry = 1
+findtime = 1d
+bantime = 30d
+
+[mta-sts-probe]
+# Anything but the policy file on an mta-sts.* host (bare /, robots, favicon, ACME,
+# security.txt excepted). logpath is per box (jail.d/10-box.local).
+enabled = true
+filter = mta-sts-probe
+port = http,https
+logpath = /var/log/apache2/mta-sts*access.log
+maxretry = 1
+findtime = 1d
+bantime = 30d
+ignorecommand = %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
+ignorecache = key="<ip>", max-count=500, max-time=1d
+
+# ---- web: repeated errors ------------------------------------------------------------------
+[apache-404]
+# 5 "not found" in a day = directory guessing (housekeeping files excluded in the filter).
+# Reads the main site log only; the per-box file names it (never a blog).
+enabled = true
+filter = apache-404
+port = http,https
+logpath = /var/log/apache2/access.log
+maxretry = 5
+findtime = 1d
+bantime = 30d
+ignorecommand = %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
+ignorecache = key="<ip>", max-count=500, max-time=1d
+
+[apache-403]
+# 20 "forbidden" in a day = a machine that will not take no for an answer. 1-day ban:
+# a new heuristic self-heals, and recidive makes the third ban in 30 days a year.
+# Verified Googlebot addresses are never banned (ignorecommand = reverse + forward DNS);
+# other self-identifying crawlers are left alone by user agent in the filter.
+enabled = true
+filter = apache-403
+port = http,https
+logpath = /var/log/apache2/*access.log
+maxretry = 20
+findtime = 1d
+bantime = 1d
+ignorecommand = %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
+ignorecache = key="<ip>", max-count=500, max-time=1d
+
+# ---- web: error.log -------------------------------------------------------------------------
+[apache-modsecurity]
+# Addresses ModSecurity denies three times in 10 minutes. Short ban so an unforeseen
+# false positive self-heals; recidive escalates. Idle on FFC (ModSecurity not installed).
+enabled = true
+port = http,https
+logpath = /var/log/apache2/*error.log
+maxretry = 3
+findtime = 10m
+bantime = 1d
 
 [apache-auth]
-# Ban HTTP authentication brute force attempts
+# Real HTTP-authentication failures only (filter.d/apache-auth.local).
 enabled = true
-# 2026-10-24: no per-ban mail, see apache-custom note
-action = %(action_)s
-backend = auto
 port = http,https
-filter = apache-auth
-logpath = /var/log/apache2/error.log
+logpath = /var/log/apache2/*error.log
 maxretry = 3
-
-
-[hc-contact]
-enabled  = true
-backend  = auto
-filter   = hc-contact
-port     = http,https
-logpath  = /var/log/apache2/highlyconfidential.co.uk-access.log
-           /var/log/apache2/robertpowell.net-access.log
-           /var/log/apache2/rpowell.co.uk-access.log
-           /var/log/apache2/ultrasecret.net-access.log
-           /var/log/apache2/robertpowell.com-access.log
-           /var/log/apache2/robertpowell.org-access.log
-           /var/log/apache2/ittybit.co.uk-access.log
-           /var/log/apache2/jopowell.net-access.log
-findtime = 1h
-maxretry = 8
-bantime  = 1d
-
-# Blog admin password guessing (2026-09-05 OWASP review): the app has no lockout.
-# A wrong password answers 200, a right one 302.
-[blog-login]
-enabled  = true
-backend  = auto
-filter   = blog-login
-port     = http,https
-logpath  = /var/log/apache2/robertpowell.com-access.log
 findtime = 10m
-maxretry = 5
-bantime  = 1h
+bantime = 30d
 
-# 2026-10-31 (ROP-340, parity with ropo.uk): ban addresses that ModSecurity denies repeatedly.
-# Idle while modsecurity.conf is DetectionOnly (nothing is "Access denied" then); starts banning the day
-# the engine goes On. Short bantime so an unforeseen false positive self-heals; recidive escalates.
-[apache-modsecurity]
-enabled  = true
-backend  = auto
-port     = http,https
-filter   = apache-modsecurity
-logpath  = /var/log/apache2/*error.log
-findtime = 600
+[apache-noscript]
+# Requests for scripts that do not exist here (php, cgi, asp...): 3 in a day.
+enabled = true
+port = http,https
+logpath = /var/log/apache2/*error.log
 maxretry = 3
-bantime  = 1d
-action   = %(action_)s
+findtime = 1d
+bantime = 30d
+
+# ---- per-box extras: defined once here, switched on in jail.d/10-box.local where the app exists --
+# (a jail whose log file does not exist refuses to start, so these cannot be "everywhere")
+[hc-contact]
+# Contact-form abuse: 3 rejected posts (403 human/token check, 429 rate limit) in a day -> 1 day.
+# Rejected posts arrive 1-3 per address per day, never 8 in an hour (the old rule never fired).
+enabled = false
+filter = hc-contact
+port = http,https
+maxretry = 3
+findtime = 1d
+bantime = 1d
+
+[blog-login]
+# robertpowell.com blog admin: 5 wrong passwords in 10 minutes -> 1 hour (the app has no lockout).
+enabled = false
+filter = blog-login
+port = http,https
+maxretry = 5
+findtime = 10m
+bantime = 1h
+
+[fileupload-login]
+# ropo.uk file-upload app: failed download passwords and failed admin logins.
+enabled = false
+filter = fileupload-login
+port = http,https
+maxretry = 3
+findtime = 30m
+bantime = 1d
+
+[fileupload-abuse]
+# ropo.uk file-upload app: a virus upload, or the app's own upload rate limit tripping.
+enabled = false
+filter = fileupload-abuse
+port = http,https
+maxretry = 1
+findtime = 1d
+bantime = 1w

@@ -43,6 +43,7 @@ SITES = [
     ("robertpowell.org",        "robertpowell.org-access.log",          True),
     ("ittybit.co.uk",           "ittybit.co.uk-access.log",             True),
     ("jopowell.net",            "jopowell.net-access.log",              True),
+    ("oliverpowell.com",        "oliverpowell.com-access.log",          True),
 ]
 # Outbound links a site routes through a local redirect so clicks show up in its access log:
 # label -> (path prefix, tile label, {suffix: language}). None here since ropo.co moved to the ropo.uk box (2026-11-05),
@@ -61,6 +62,7 @@ CONTACT_DATA = {
     "robertpowell.org":         "/var/www/robertpowell.org/data",
     "ittybit.co.uk":            "/var/www/ittybit.co.uk/data",
     "jopowell.net":             "/var/www/jopowell.net/data",
+    "oliverpowell.com":         "/var/www/oliverpowell.com/data",
 }
 
 # Sites whose pages include track.php (-> MySQL visits.events). Only robertpowell.net until ROP-291
@@ -711,9 +713,9 @@ def render_site(label, vis, pages, bots, day, home, watch_ring, contacts=0, stat
 
 # ---------- fail2ban: one service for the whole box, summarised in every email (ROP-321) ----------
 F2B_DB = "/var/lib/fail2ban/fail2ban.sqlite3"
-F2B_EXPECTED_JAILS = 10  # 2026-10-31: shellprobe+connect+php-url-fopen merged into apache-probe; apache-modsecurity added
+F2B_EXPECTED_JAILS = 12  # ROP-366, 2 Dec 2026: the shared fail2ban-common set (10 core + hc-contact, blog-login); bump with fail2ban-common boxes/robertpowell.net/jails.expected
 # Jails that protect one site; everything else watches all five vhosts (or ssh / the box).
-JAIL_SITE = {"blog-login": "robertpowell.com", "app404": "robertpowell.com",
+JAIL_SITE = {"blog-login": "robertpowell.com",
              "hc-contact": "highlyconfidential.co.uk"}
 
 

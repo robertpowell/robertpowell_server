@@ -1,0 +1,134 @@
+#!/bin/bash
+# f2b-install - install the fail2ban-common tree on THIS box (ROP-366, 2 Dec 2026).
+# Usage: f2b-install <staging dir>   (the staging dir holds common/, box/, pkg/; made by tools/deploy.sh)
+#
+# Sequence (standing order: capture before, change, prove after):
+#  1. back up /etc/fail2ban and the systemd drop-ins; record every jail's status and ban list
+#  2. restore the package files this box had hand-edited (box/restore.list)
+#  3. move retired custom files to the backup (box/retire.list) - never deleted
+#  4. install common/ and box/ trees
+#  5. generate ignoreip (ropo.uk/.net) from the static list
+#  6. fail2ban-client -t; on failure put the backup back and stop
+#  7. daemon-reload + fail2ban reload; check the jail list equals box/jails.expected
+#  8. re-ban every address a renamed/removed jail held (common/jail-renames) and anything
+#     else that was banned before and is not now; print the before/after summary
+set -uo pipefail
+STAGE=${1:?usage: f2b-install <staging dir>}
+BOX=$STAGE/box
+[ -d "$BOX" ] && [ -d "$STAGE/common" ] || { echo "f2b-install: $STAGE lacks common/ or box/" >&2; exit 2; }
+TS=$(date +%Y%m%d-%H%M%S); BK=/root/backup/f2b-unify-$TS; mkdir -p "$BK"
+log(){ echo "[f2b-install $(date +%H:%M:%S)] $*"; }
+jails(){ fail2ban-client status 2>/dev/null | sed -n 's/.*Jail list:\s*//p' | tr ',' '\n' | tr -d ' ' | grep -v '^$' | sort; }
+
+# 1. before
+log "backup -> $BK"
+cp -a /etc/fail2ban "$BK/etc-fail2ban"
+[ -d /etc/systemd/system/fail2ban.service.d ] && cp -a /etc/systemd/system/fail2ban.service.d "$BK/fail2ban.service.d"
+fail2ban-client status > "$BK/before-status.txt" 2>&1 || true
+for j in $(jails); do
+    fail2ban-client status "$j" > "$BK/before-status-$j.txt" 2>&1 || true
+    fail2ban-client get "$j" banip --with-time > "$BK/before-banip-$j.txt" 2>&1 || true
+done
+fail2ban-client banned > "$BK/before-banned.txt" 2>&1 || true
+nft list table inet f2b-table > "$BK/before-nft.txt" 2>&1 || true
+BEFORE_JAILS=$(jails | paste -sd, -); log "before: jails = $BEFORE_JAILS"
+
+# 2. restore package files
+if [ -s "$BOX/restore.list" ]; then
+    while read -r src dst; do
+        [ -n "$src" ] || continue
+        install -m 644 -o root -g root "$STAGE/pkg/$src" "$dst" && log "restored package file $dst"
+    done < "$BOX/restore.list"
+fi
+# 3. retire
+mkdir -p "$BK/retired"
+if [ -s "$BOX/retire.list" ]; then
+    while read -r f; do
+        [ -n "$f" ] && [ -e "$f" ] && mv "$f" "$BK/retired/$(basename "$f")" && log "retired $f"
+    done < "$BOX/retire.list"
+fi
+# 4. install trees
+install_tree(){ # <root> : every file under <root>/{etc,usr} -> /
+    local root=$1 f mode
+    (cd "$root" && find etc usr -type f 2>/dev/null) | while read -r f; do
+        mode=644; case "$f" in usr/local/sbin/*|usr/local/bin/*) mode=755;; esac
+        install -D -m $mode -o root -g root "$root/$f" "/$f"
+    done
+}
+install_tree "$STAGE/common"; install_tree "$BOX"; log "installed common/ and box/ trees"
+rm -rf /usr/local/sbin/__pycache__ 2>/dev/null || true
+# 5. ignoreip
+if [ -s /etc/fail2ban/ignoreip.static ] && [ -x /usr/local/sbin/f2b-update-ignoreip ]; then
+    if ! /usr/local/sbin/f2b-update-ignoreip --no-reload; then
+        log "WARNING: f2b-update-ignoreip failed; writing the static list alone so the box is never without its own addresses"
+        { echo "# WRITTEN BY f2b-install (updown.io fetch failed): static entries only"; echo "[DEFAULT]"
+          echo "ignoreip = $(grep -vE '^\s*(#|$)' /etc/fail2ban/ignoreip.static | awk '{print $1}' | paste -sd' ' -)"; } > /etc/fail2ban/jail.d/zz-ignoreip.local
+    fi
+fi
+# 6. configtest
+if ! fail2ban-client -t > "$BK/configtest.txt" 2>&1; then
+    log "CONFIGTEST FAILED - restoring the backup"; cat "$BK/configtest.txt"
+    rm -rf /etc/fail2ban && cp -a "$BK/etc-fail2ban" /etc/fail2ban
+    rm -rf /etc/systemd/system/fail2ban.service.d; [ -d "$BK/fail2ban.service.d" ] && cp -a "$BK/fail2ban.service.d" /etc/systemd/system/fail2ban.service.d
+    systemctl daemon-reload; fail2ban-client -t >/dev/null 2>&1 && log "backup restored, configtest clean again" || log "backup restored but configtest STILL fails - check $BK"
+    exit 1
+fi
+log "configtest OK"
+# 7. reload
+systemctl daemon-reload
+fail2ban-client reload > "$BK/reload.txt" 2>&1 || { log "RELOAD returned non-zero:"; cat "$BK/reload.txt"; }
+sleep 3
+AFTER_JAILS=$(jails | paste -sd, -); log "after: jails = $AFTER_JAILS"
+if ! diff <(jails) <(sort "$BOX/jails.expected") > "$BK/jails.diff"; then
+    log "JAIL LIST DIFFERS FROM jails.expected:"; cat "$BK/jails.diff"
+fi
+# 8. carry bans over
+fail2ban-client banned > "$BK/after-banned.txt" 2>&1 || true
+python3 -I - "$BK" "$STAGE/common/jail-renames" <<'PY'
+import ast, subprocess, sys
+bk, renames_f = sys.argv[1], sys.argv[2]
+def load(p):
+    d = {}
+    try:
+        for jail in ast.literal_eval(open(p).read().strip()):
+            for j, ips in jail.items(): d[j] = set(ips)
+    except Exception as e:
+        print(f"[f2b-install] could not parse {p}: {e}"); 
+    return d
+before, after = load(f"{bk}/before-banned.txt"), load(f"{bk}/after-banned.txt")
+renames = dict(l.split() for l in open(renames_f) if l.strip() and not l.startswith("#"))
+after_all = set().union(*after.values()) if after else set()
+todo = {}
+for j, ips in before.items():
+    target = j if j in after else renames.get(j, "apache-probe")
+    missing = ips - after_all
+    if missing: todo.setdefault(target, set()).update(missing)
+for target, ips in todo.items():
+    ips = sorted(ips); n = 0
+    for i in range(0, len(ips), 200):
+        r = subprocess.run(["fail2ban-client", "set", target, "banip", *ips[i:i+200]], capture_output=True, text=True)
+        try: n += int(r.stdout.strip() or 0)
+        except ValueError: pass
+    print(f"[f2b-install] re-banned {n} of {len(ips)} addresses into {target} (held before by a renamed/removed jail)")
+b_all = set().union(*before.values()) if before else set()
+print(f"[f2b-install] banned addresses before: {len(b_all)}; after reload (before carry-over): {len(after_all)}")
+PY
+fail2ban-client banned > "$BK/after-banned-final.txt" 2>&1 || true
+fail2ban-client status > "$BK/after-status.txt" 2>&1 || true
+for j in $(jails); do fail2ban-client status "$j" > "$BK/after-status-$j.txt" 2>&1 || true; done
+nft list table inet f2b-table > "$BK/after-nft.txt" 2>&1 || true
+python3 -I - "$BK" <<'PY'
+import ast, sys
+bk = sys.argv[1]
+def load(p):
+    s = set()
+    for jail in ast.literal_eval(open(p).read().strip()):
+        for ips in jail.values(): s |= set(ips)
+    return s
+b, a = load(f"{bk}/before-banned.txt"), load(f"{bk}/after-banned-final.txt")
+lost = b - a
+print(f"[f2b-install] FINAL: {len(b)} banned before, {len(a)} after; lost: {len(lost)}" + (f" -> {sorted(lost)[:20]}" if lost else ""))
+PY
+log "fail2ban.log ERROR/CRITICAL lines in the last 300 lines: $(tail -n 300 /var/log/fail2ban.log | grep -cE 'ERROR|CRITICAL' || true)"
+tail -n 300 /var/log/fail2ban.log | grep -E 'ERROR|CRITICAL' | tail -n 10 || true
+log "done; backup and evidence in $BK"

@@ -1,0 +1,27 @@
+# robertpowell.net - box-specific fail2ban settings (fail2ban-common repo, boxes/robertpowell.net).
+# Read after the shared jail.local. Log layout here: most vhosts write to access.log
+# (combined) AND to their own <site>-access.log (vhost_combined); robertpowell.com (the
+# blog) and new.robertpowell.com write only to their own combined logs; rpowell.co.uk only
+# to its own vhost_combined log; the eight mta-sts.* hosts land in other_vhosts_access.log.
+[DEFAULT]
+destemail = net@robertpowell.com
+sender = server@robertpowell.net
+
+[apache-404]
+# DELIBERATELY NOT the blog (robertpowell.com-access.log): a blog 404s constantly and
+# legitimately - unpublished drafts, old permalinks - and would ban real readers.
+logpath = /var/log/apache2/access.log
+          /var/log/apache2/rpowell.co.uk-access.log
+
+[mta-sts-probe]
+logpath = /var/log/apache2/other_vhosts_access.log
+
+[hc-contact]
+enabled = true
+logpath = /var/log/apache2/access.log
+          /var/log/apache2/rpowell.co.uk-access.log
+          /var/log/apache2/robertpowell.com-access.log
+
+[blog-login]
+enabled = true
+logpath = /var/log/apache2/robertpowell.com-access.log

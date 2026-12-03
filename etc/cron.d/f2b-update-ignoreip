@@ -1,0 +1,3 @@
+# Weekly refresh of fail2ban's ignoreip (static list + live updown.io nodes).
+# fail2ban-common repo (ROP-366). Mondays 04:20 UTC, as on FFC.
+20 4 * * 1 root /usr/local/sbin/f2b-update-ignoreip >/dev/null 2>&1

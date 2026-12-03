@@ -1,0 +1,188 @@
+#!/bin/bash
+# f2b-notify - ONE Pushover + ONE email when fail2ban itself starts, stops,
+# restarts or crashes (ROP-331, 30 Oct 2026).
+#
+# Replaces the per-jail start/stop notices: with 21 jails every restart sent 42
+# pushes and 42 emails (367 emails on 26 Oct). Those are switched off in
+# action.d/pushover.conf and action.d/sendmail-common.local.
+#
+# Called by systemd (/etc/systemd/system/fail2ban.service.d/notify.conf):
+#   ExecStartPost=-/usr/local/sbin/f2b-notify start   -> hands off to start-worker
+#   ExecStopPost=-/usr/local/sbin/f2b-notify stop     -> crash: at once; clean: stop-check
+# A reload (ExecReload) calls nothing, so jail edits never notify.
+#
+# Restart = stop + start. The clean-stop notice is held for 90 s; if fail2ban is
+# back by then the start message says "restarted" and the stop notice is dropped,
+# so a restart sends one notice, not two. During system shutdown the stop notice
+# goes at once (a held one would never fire).
+#
+# Per-box settings come from /etc/f2b-notify.conf (ENV_FILE, MAIL_FROM, MAIL_TO; from the
+# fail2ban-common repo, boxes/<host>/etc). Pushover credentials come only from ENV_FILE
+# (root 0600; PUSHOVER_APITOKEN/PUSHOVER_USERKEY as fail2ban's pushover.env names them, or
+# PUSHOVER_TOKEN/PUSHOVER_USER as the reboot managers name them) and reach curl on stdin,
+# never a command line. Shared by ropo.uk, robertpowell.net and FFC since ROP-366 (2 Dec 2026).
+#
+# Testing: F2B_NOTIFY_DRYRUN=<file> writes what would be sent to <file> and sends
+# nothing; F2B_NOTIFY_STATE=<dir> uses a scratch state directory.
+
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+SELF=/usr/local/sbin/f2b-notify
+ENV_FILE=/etc/fail2ban/pushover.env
+MAIL_FROM=fail2ban@ropo.uk
+MAIL_TO=f2b@ropo.uk
+# shellcheck source=/dev/null
+[ -r /etc/f2b-notify.conf ] && . /etc/f2b-notify.conf
+STATE="${F2B_NOTIFY_STATE:-/var/lib/f2b-notify}"
+DRYRUN="${F2B_NOTIFY_DRYRUN:-}"
+HOST=$(hostname -f 2>/dev/null || hostname)
+HOLD_SECS=90          # how long a clean stop waits to see if it was a restart
+MAX_PER_HOUR=6        # rate limit: a crash loop must not flood the phone
+umask 077
+mkdir -p "$STATE"
+
+log() { logger -t f2b-notify -- "${DRYRUN:+TESTING dry run: }$*"; [ -n "$DRYRUN" ] && echo "LOG $*" >> "$DRYRUN"; return 0; }
+
+# --- the single choke point every notice passes through ---------------------
+notify() {   # notify <priority> <subject> <body>
+    local prio="$1" subject="$2" body="$3" now sent suppressed=0
+    now=$(date +%s)
+    touch "$STATE/sent"
+    sent=$(awk -v t=$((now - 3600)) '$1 > t' "$STATE/sent" | wc -l)
+    # Only routine (quiet) notices are limited: a crash and the recovery after
+    # it always go out, so "stopped unexpectedly" is never left without its "back".
+    if [ "$sent" -ge "$MAX_PER_HOUR" ] && [ "$prio" -lt 0 ]; then
+        echo "$now" >> "$STATE/suppressed"
+        log "rate limit: $MAX_PER_HOUR notices in the last hour, not sent: $subject"
+        return 0
+    fi
+    if [ -s "$STATE/suppressed" ]; then
+        suppressed=$(wc -l < "$STATE/suppressed"); : > "$STATE/suppressed"
+        body="$body
+
+($suppressed earlier notice(s) were held back by the rate limit; see journalctl -t f2b-notify.)"
+    fi
+    echo "$now" >> "$STATE/sent"
+    log "sending (priority $prio): $subject"
+    send_push "$prio" "$subject" "$body"
+    send_mail "$subject" "$body"
+}
+
+send_push() {
+    local prio="$1" title="$2" msg="$3" code
+    if [ -n "$DRYRUN" ]; then printf 'PUSH prio=%s title=%s\n%s\n' "$prio" "$title" "$msg" >> "$DRYRUN"; return 0; fi
+    local PUSHOVER_APITOKEN="" PUSHOVER_USERKEY="" PUSHOVER_TOKEN="" PUSHOVER_USER=""
+    # shellcheck source=/dev/null
+    [ -r "$ENV_FILE" ] && . "$ENV_FILE"
+    # the reboot managers' env files use PUSHOVER_TOKEN / PUSHOVER_USER (possibly quoted)
+    PUSHOVER_APITOKEN="${PUSHOVER_APITOKEN:-${PUSHOVER_TOKEN//[\"\']/}}"
+    PUSHOVER_USERKEY="${PUSHOVER_USERKEY:-${PUSHOVER_USER//[\"\']/}}"
+    if [ -z "$PUSHOVER_APITOKEN" ] || [ -z "$PUSHOVER_USERKEY" ]; then
+        log "no Pushover credentials in $ENV_FILE - push not sent: $title"; return 0
+    fi
+    local extra=()
+    [ "$prio" -ge 1 ] && extra=(--form-string "sound=siren")
+    code=$(printf 'form-string = "token=%s"\nform-string = "user=%s"\n' "$PUSHOVER_APITOKEN" "$PUSHOVER_USERKEY" |
+        curl -s -m 20 -o /dev/null -w '%{http_code}' -K - \
+            --form-string "title=$title" --form-string "message=$msg" \
+            --form-string "priority=$prio" "${extra[@]}" \
+            https://api.pushover.net/1/messages.json 2>/dev/null)
+    [ "$code" = "200" ] || log "Pushover did not accept: $title (HTTP ${code:-none})"
+}
+
+send_mail() {
+    local subject="$1" body="$2"
+    if [ -n "$DRYRUN" ]; then printf 'MAIL to=%s subject=%s\n%s\n' "$MAIL_TO" "$subject" "$body" >> "$DRYRUN"; return 0; fi
+    # Every value here is built by this script; still refuse CR/LF in the subject.
+    case "$subject" in *$'\r'*|*$'\n'*) log "refused: newline in subject"; return 0;; esac
+    printf 'Subject: %s\nDate: %s\nFrom: Fail2Ban <%s>\nTo: %s\nContent-Type: text/plain; charset=utf-8\n\n%s\n' \
+        "$subject" "$(LC_ALL=C date -R)" "$MAIL_FROM" "$MAIL_TO" "$body" |
+        /usr/sbin/sendmail -f "$MAIL_FROM" "$MAIL_TO" || log "sendmail failed: $subject"
+}
+
+# --- what is running ---------------------------------------------------------
+expected_jails() { fail2ban-client -d 2>/dev/null | sed -n "s/^\['add', '\([^']*\)'.*/\1/p" | sort -u; }
+running_jails()  { fail2ban-client status 2>/dev/null | sed -n 's/.*Jail list:\s*//p' | tr ',' '\n' | tr -d ' ' | grep -v '^$' | sort -u; }
+banned_total()   { local t=0 n j; for j in $(running_jails); do
+                       n=$(fail2ban-client status "$j" 2>/dev/null | sed -n 's/.*Currently banned:\s*//p'); t=$((t + ${n:-0})); done; echo "$t"; }
+
+summary() {   # one line on what is running, plus any jail that did not start
+    local exp run missing nrun
+    exp=$(expected_jails); run=$(running_jails); nrun=$(printf '%s\n' "$run" | grep -c .)
+    missing=$(comm -23 <(printf '%s\n' "$exp") <(printf '%s\n' "$run") | paste -sd, -)
+    echo "$nrun jails running, $(banned_total) bans active (an IP can be in more than one jail)."
+    [ -n "$missing" ] && echo "NOT RUNNING (configured but failed to start): $missing"
+    return 0
+}
+
+case "${1:-}" in
+start)
+    # ExecStartPost: don't hold up the unit while bans are restored (minutes).
+    if [ -n "$DRYRUN" ]; then exec "$SELF" start-worker; fi
+    systemd-run --quiet --no-block --collect --unit="f2b-notify-start-$(date +%s)" "$SELF" start-worker \
+        || log "could not launch start-worker"
+    ;;
+start-worker)
+    # Wait until the server answers and the ban count settles (restores done).
+    deadline=$(( $(date +%s) + ${F2B_NOTIFY_WAIT:-600} )); prev=-1; stable=0
+    until fail2ban-client ping >/dev/null 2>&1; do
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            notify 1 "Fail2Ban NOT ANSWERING on $HOST" "fail2ban was started but has not answered for $(( ${F2B_NOTIFY_WAIT:-600} / 60 )) minutes. Check: systemctl status fail2ban"
+            exit 0
+        fi
+        sleep 5
+    done
+    while [ "$(date +%s)" -lt "$deadline" ] && [ "$stable" -lt "${F2B_NOTIFY_SETTLE:-3}" ]; do
+        cur=$(banned_total); if [ "$cur" = "$prev" ]; then stable=$((stable + 1)); else stable=0; prev=$cur; fi
+        sleep "${F2B_NOTIFY_POLL:-10}"
+    done
+    what="started"; extra=""
+    # Restoring ~2,300 saved bans can take longer than the wait; say the count is partial.
+    [ "$stable" -lt "${F2B_NOTIFY_SETTLE:-3}" ] && extra="Saved bans were still being restored when this was sent, so the count above is still rising."
+    if [ -f "$STATE/crashed" ]; then
+        what="restarted after a crash"; extra="${extra:+$extra
+}It had stopped unexpectedly: $(cat "$STATE/crashed")"; rm -f "$STATE/crashed" "$STATE/stop-pending"
+    elif [ -f "$STATE/stop-pending" ] && [ $(( $(date +%s) - $(cat "$STATE/stop-pending") )) -le $((HOLD_SECS + 600)) ]; then
+        what="restarted"; rm -f "$STATE/stop-pending"
+    fi
+    up=$(awk '{printf "%d", $1/60}' /proc/uptime)
+    [ "$up" -lt 15 ] && extra="${extra:+$extra
+}The server booted $up minute(s) ago."
+    body="fail2ban $what on $HOST at $(TZ=Europe/London date '+%H:%M %Z, %a %d %b').
+$(summary)${extra:+
+$extra}"
+    prio=-1; [ "$what" = "restarted after a crash" ] && prio=0
+    grep -q '^NOT RUNNING' <<<"$body" && prio=1
+    notify "$prio" "Fail2Ban $what on $HOST" "$body"
+    ;;
+stop)
+    # ExecStopPost: systemd tells us how the service ended.
+    result="${SERVICE_RESULT:-success}"
+    if [ "$result" != "success" ]; then
+        detail="result=$result, exit=${EXIT_CODE:-?}/${EXIT_STATUS:-?}"
+        echo "$detail at $(TZ=Europe/London date '+%H:%M %Z')" > "$STATE/crashed"
+        notify 1 "Fail2Ban STOPPED UNEXPECTEDLY on $HOST" "fail2ban stopped unexpectedly on $HOST at $(TZ=Europe/London date '+%H:%M %Z, %a %d %b') ($detail).
+systemd will try to restart it (Restart=on-failure); you will get one more notice when it is back. Until then nothing is being banned.
+Check: systemctl status fail2ban; journalctl -u fail2ban"
+        exit 0
+    fi
+    if [ "$(systemctl is-system-running 2>/dev/null)" = "stopping" ] && [ -z "$DRYRUN" ]; then
+        notify -1 "Fail2Ban stopped on $HOST (system shutting down)" "fail2ban stopped on $HOST at $(TZ=Europe/London date '+%H:%M %Z, %a %d %b') because the server is shutting down or rebooting. You will get a 'started' notice when it is back."
+        exit 0
+    fi
+    date +%s > "$STATE/stop-pending"
+    if [ -n "$DRYRUN" ]; then exit 0; fi
+    systemd-run --quiet --no-block --collect --on-active="$HOLD_SECS" --unit="f2b-notify-stopcheck-$(date +%s)" "$SELF" stop-check \
+        || { log "could not schedule stop-check; sending now"; exec "$SELF" stop-check; }
+    ;;
+stop-check)
+    # Runs HOLD_SECS after a clean stop. Back up already = a restart (start sent it).
+    [ -f "$STATE/stop-pending" ] || exit 0
+    if systemctl is-active --quiet fail2ban && [ -z "$DRYRUN" ]; then exit 0; fi
+    rm -f "$STATE/stop-pending"
+    notify -1 "Fail2Ban stopped on $HOST" "fail2ban was stopped on $HOST at about $(TZ=Europe/London date -d "-$HOLD_SECS sec" '+%H:%M %Z, %a %d %b') and has not come back. Nothing is being banned until it is started again (systemctl start fail2ban)."
+    ;;
+*)
+    echo "usage: $0 start|stop   (called by systemd; see the header)" >&2; exit 2;;
+esac
+exit 0
