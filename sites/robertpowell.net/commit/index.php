@@ -35,6 +35,9 @@ $result  = load('result.json');
 $live    = $pending && hash_equals((string)$pending['token_sha256'], $hash) && time() < (int)$pending['expires'];
 $done    = $result && hash_equals((string)$result['token_sha256'], $hash) && time() - (int)$result['when'] < 86400;
 if (!$live && !$done) { not_found(); }
+// The alias exists on every vhost of a box; only the host named in the alert may use it.
+$want = (string)(($live ? $pending['host'] : $result['host']) ?? '');
+if ($want !== '' && !hash_equals($want, strtolower((string)($_SERVER['HTTP_HOST'] ?? '')))) { not_found(); }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $live) {
     $msg = trim(preg_replace('/[\x00-\x1f\x7f]+/', ' ', (string)($_POST['message'] ?? '')));
