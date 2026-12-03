@@ -33,10 +33,13 @@ $hash = hash('sha256', $token);
 $pending = load('pending.json');
 $result  = load('result.json');
 $live    = $pending && hash_equals((string)$pending['token_sha256'], $hash) && time() < (int)$pending['expires'];
-$done    = $result && hash_equals((string)$result['token_sha256'], $hash) && time() - (int)$result['when'] < 86400;
-if (!$live && !$done) { not_found(); }
+$mine    = $result && hash_equals((string)$result['token_sha256'], $hash) && time() - (int)$result['when'] < 86400;
+$running = $mine && !empty($result['running']);   // root has taken the request and is committing
+$done    = $mine && !$running;
+if (!$live && !$mine) { not_found(); }
 // The alias exists on every vhost of a box; only the host named in the alert may use it.
 $want = (string)(($live ? $pending['host'] : $result['host']) ?? '');
+$pending = $live ? $pending : ['host' => $want];
 if ($want !== '' && !hash_equals($want, strtolower((string)($_SERVER['HTTP_HOST'] ?? '')))) { not_found(); }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $live) {
@@ -59,7 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $live) {
 $fails = (int)($pending['fails'] ?? 0);
 $seen = (int)($_GET['f'] ?? 0);
 $wrong = !$done && isset($_GET['w']) && $fails > $seen;      // root has rejected the PIN just sent
-$waiting = !$done && isset($_GET['w']) && !$wrong;
+$waiting = $running || (!$done && isset($_GET['w']) && !$wrong);
 $tries = min(40, max(0, (int)($_GET['n'] ?? 0)));
 ?><!doctype html>
 <html lang="en"><head><meta charset="utf-8">

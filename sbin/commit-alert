@@ -264,6 +264,9 @@ def cmd_run():
         msg = clean_message(req.get("message", "")) or pend["message"]
         os.remove(PENDING)          # one use only, whatever happens next
         pend = None
+        # Tell the page straight away that this token's commit is under way; without this the
+        # page found neither a pending link nor a result for ~10 s and showed the 404 (3 Dec).
+        write_json(RESULT, {"host": HOST, "token_sha256": th, "when": int(time.time()), "running": True})
         log(f"committing: {msg}")
         rc, out = commit(msg)
         after = state()
