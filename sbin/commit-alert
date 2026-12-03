@@ -11,11 +11,16 @@
                                commit-live.sh with the message from the page, pushes, and
                                sends a Pushover with the outcome.
   commit-alert status          Print what `check` would report. Sends nothing.
+  commit-alert set-pin         Set or change the PIN the page asks for (typed twice, not shown).
 
 How the pieces fit: the page (PHP, www-data) can only READ pending.json / result.json and
 WRITE a small request file. It never runs anything. This script (root) does the work, and
 checks the token again itself. The link is 256 random bits, works once, and expires after
 24 hours; only its SHA-256 is stored on disk.
+PIN (3 Dec 2026): the link alone is not enough. The page also asks for a PIN, checked HERE
+(root) against a salted scrypt hash in /etc/commit-alert.pin (root 0600, not in git, never
+readable by the web server). Three wrong PINs kill the link and send a Pushover. With no
+PIN file nothing can be committed from the page.
 Pushover credentials: /etc/reboot-manager-pushover.env (the reboot-manager's file).
 """
 import hashlib, json, os, re, secrets, subprocess, sys, time, urllib.parse, urllib.request
@@ -28,6 +33,8 @@ REQS = STATE + "/requests"
 PENDING = STATE + "/pending.json"
 RESULT = STATE + "/result.json"
 CREDS = "/etc/reboot-manager-pushover.env"
+PINFILE = "/etc/commit-alert.pin"
+PIN_TRIES = 3
 URL = "https://robertpowell.net/commit/?t="
 HOST = "robertpowell.net"
 TTL = 24 * 3600
@@ -128,6 +135,35 @@ def cmd_check(force):
     pushover(f"{HOST}: uncommitted work", body, URL + token, "Review and commit")
 
 
+def pin_hash(pin, salt):
+    return hashlib.scrypt(pin.encode(), salt=salt, n=2 ** 15, r=8, p=1, maxmem=2 ** 27, dklen=32)
+
+
+def pin_ok(pin):
+    try:
+        salt, want = (bytes.fromhex(x) for x in open(PINFILE).read().split())
+    except Exception:
+        log("no usable PIN file: refusing")
+        return False
+    return secrets.compare_digest(pin_hash(str(pin), salt), want)
+
+
+def cmd_set_pin():
+    import getpass
+    if sys.stdin.isatty():
+        a, b = getpass.getpass("New PIN: "), getpass.getpass("Again: ")
+    else:
+        a = b = sys.stdin.readline().strip()
+    if a != b or not re.fullmatch(r"\d{4,12}", a):
+        sys.exit("PINs differ, or not 4-12 digits. Nothing changed.")
+    salt = secrets.token_bytes(16)
+    fd = os.open(PINFILE + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.write(fd, f"{salt.hex()} {pin_hash(a, salt).hex()}\n".encode())
+    os.close(fd)
+    os.replace(PINFILE + ".tmp", PINFILE)
+    print("PIN set.")
+
+
 def clean_message(m):
     m = re.sub(r"[\x00-\x1f\x7f]+", " ", str(m)).strip()
     return m[:200]
@@ -157,6 +193,18 @@ def cmd_run():
         th = hashlib.sha256(str(req.get("token", "")).encode()).hexdigest()
         if not secrets.compare_digest(th, pend["token_sha256"]) or time.time() > pend["expires"]:
             log("request with a wrong or expired token ignored")
+            continue
+        if not pin_ok(req.get("pin", "")):
+            pend["fails"] = int(pend.get("fails", 0)) + 1
+            log(f"wrong PIN ({pend['fails']} of {PIN_TRIES})")
+            if pend["fails"] >= PIN_TRIES:
+                os.remove(PENDING)
+                pend = None
+                pushover(f"{HOST}: commit link cancelled",
+                         f"{PIN_TRIES} wrong PINs were entered on the commit page, so the link no longer "
+                         "works. Nothing was committed. If that was not you, someone else has the link.")
+            else:
+                write_json(PENDING, pend)
             continue
         msg = clean_message(req.get("message", "")) or pend["message"]
         os.remove(PENDING)          # one use only, whatever happens next
@@ -189,6 +237,8 @@ def main():
         cmd_check("--now" in a)
     elif a[:1] == ["run"]:
         cmd_run()
+    elif a[:1] == ["set-pin"]:
+        cmd_set_pin()
     elif a[:1] == ["status"]:
         st = state()
         print(summary(st) or "In sync.")
