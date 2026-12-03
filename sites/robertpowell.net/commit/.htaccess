@@ -1,0 +1,3 @@
+# The link carries a one-time token: never cache the page, never send the address on as a referrer.
+ExpiresActive Off
+Header always set Referrer-Policy "no-referrer"
