@@ -6,6 +6,7 @@
                                link to https://robertpowell.net/commit/. Silent when in sync.
                                Cron calls it at 16:00 and 17:00 UTC; it only acts when it is
                                17:00 in London (so it follows summer time). --now skips that.
+  commit-alert check --test    Send the alert now even if everything is in sync (to try the page).
   commit-alert run             Started by commit-alert.path when the web page drops a request
                                into /var/lib/commit-alert/requests. Checks the token, runs
                                commit-live.sh with the message from the page, pushes, and
@@ -161,11 +162,11 @@ def summary(st):
     return ", ".join(parts)
 
 
-def cmd_check(force):
+def cmd_check(force, test=False):
     if not force and datetime.now(ZoneInfo("Europe/London")).hour != 17:
         return
     st = state()
-    if not (st["dirty"] or st["ahead"]):
+    if not (st["dirty"] or st["ahead"]) and not test:
         for p in (PENDING,):
             if os.path.exists(p):
                 os.remove(p)
@@ -177,11 +178,11 @@ def cmd_check(force):
     write_json(PENDING, {
         "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
         "created": int(time.time()), "expires": int(time.time()) + TTL,
-        "host": HOST, "summary": summary(st), "live": [], "dirty": st["dirty"][:200],
+        "host": HOST, "summary": summary(st) or "Test alert: nothing to commit", "live": [], "dirty": st["dirty"][:200],
         "ahead": st["ahead"], "behind": st["behind"],
         "message": f"Live changes on {HOST}, {today:%-d %b %Y}",
     })
-    body = summary(st) + ".\n" + "\n".join(names[:6])
+    body = (summary(st) or "Test alert: nothing to commit") + ".\n" + "\n".join(names[:6])
     if len(names) > 6:
         body += f"\n(+{len(names) - 6} more)"
     if st["behind"]:
@@ -283,7 +284,7 @@ def cmd_run():
 def main():
     a = sys.argv[1:]
     if a[:1] == ["check"]:
-        cmd_check("--now" in a)
+        cmd_check("--now" in a or "--test" in a, "--test" in a)
     elif a[:1] == ["run"]:
         cmd_run()
     elif a[:1] == ["set-pin"]:
