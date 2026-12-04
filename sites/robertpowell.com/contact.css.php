@@ -1,0 +1,6 @@
+<?php
+declare(strict_types=1);
+/* Stylesheet for contact.php and privacy.php (4 Dec 2026); the CSS lives in /var/www/shared/contact (page-css.php). */
+require '/var/www/shared/contact/page-css.php';
+require __DIR__ . '/theme.inc.php';
+contact_css_serve($theme);

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ post['title'] }} — {{ site }}{% endblock %}
+{% block description %}{{ post['body']|excerpt or tagline }}{% endblock %}
 {% block content %}
 <article class="entry">
   <header>

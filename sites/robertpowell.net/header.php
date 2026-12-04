@@ -16,7 +16,7 @@ $csp_nonce = base64_encode(random_bytes(16));
 header("Content-Security-Policy: "
     . "default-src 'self'; "
     . "script-src 'self' 'nonce-{$csp_nonce}'; "
-    . "style-src 'self' 'unsafe-inline'; "
+    . "style-src 'self'; "
     . "font-src 'self' data:; "
     . "img-src * data: blob:; "
     . "connect-src 'self'; "
@@ -69,29 +69,29 @@ $asset = function (string $path): string { return htmlspecialchars($path . '?v='
         <div class="collapse navbar-collapse" id="navbarNav">
             <ul class="navbar-nav">
                 <li class="nav-item" id="index">
-                    <a class="nav-link" href="index.php"><i class="fa-duotone fa-solid fa-house" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Home <span class="sr-only">(current)</span></a>
+                    <a class="nav-link" href="index.php"><i class="u-fa-brand fa-duotone fa-solid fa-house"></i> Home <span class="sr-only">(current)</span></a>
                 </li>
                 <li class="nav-item" id="privacy">
-                    <a class="nav-link" href="privacy.php"><i class="fa-duotone fa-regular fa-lock-keyhole" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Privacy</a>
+                    <a class="nav-link" href="privacy.php"><i class="u-fa-brand fa-duotone fa-regular fa-lock-keyhole"></i> Privacy</a>
                 </li>
                 <li class="nav-item" id="contact">
-                    <a class="nav-link" href="contact.php"><i class="fa-duotone fa-solid fa-envelope" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Contact</a>
+                    <a class="nav-link" href="contact.php"><i class="u-fa-brand fa-duotone fa-solid fa-envelope"></i> Contact</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link button" href="#colourToggle" id="colortoggle"><i class="fa-duotone fa-thin fa-moon" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i>/<i class="fa-duotone fa-solid fa-sun" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i>
+                    <a class="nav-link button" href="#colourToggle" id="colortoggle"><i class="u-fa-brand fa-duotone fa-thin fa-moon"></i>/<i class="u-fa-brand fa-duotone fa-solid fa-sun"></i>
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link button" href="#bigger" id="bigger"><i class="fa-duotone fa-solid fa-plus" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Larger Text</a>
+                    <a class="nav-link button" href="#bigger" id="bigger"><i class="u-fa-brand fa-duotone fa-solid fa-plus"></i> Larger Text</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link button" href="#smaller" id="smaller"><i class="fa-duotone fa-solid fa-minus" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Smaller Text</a>
+                    <a class="nav-link button" href="#smaller" id="smaller"><i class="u-fa-brand fa-duotone fa-solid fa-minus"></i> Smaller Text</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link button" href="#reload" id="reload"><i class="fa-duotone fa-solid fa-check" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Reset Text</a>
+                    <a class="nav-link button" href="#reload" id="reload"><i class="u-fa-brand fa-duotone fa-solid fa-check"></i> Reset Text</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link button" href="#mymodal" id="covid19"><i class="fa-duotone fa-solid fa-triangle-exclamation" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Update</a>
+                    <a class="nav-link button" href="#mymodal" id="covid19"><i class="u-fa-brand fa-duotone fa-solid fa-triangle-exclamation"></i> Update</a>
                 </li>
 
             </ul>
@@ -106,18 +106,17 @@ $asset = function (string $path): string { return htmlspecialchars($path . '?v='
                 <h1 class="text-center d-block d-sm-none">Robert Powell</h1>
                 <h1 class="text-center display-1 d-none d-sm-block">Robert Powell</h1>
             </div>
-            <h5 class="text-center">Forensic Digital Evidence &amp; Communication Surveillance Consultancy</h5>
-            <h3 class="text-center">
-                <i id="phone" class="fa-duotone fa-solid fa-phone" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;" ></i> <a href="tel:+447970123407">07970 123 407</a></h3>
-            <h6 class=" text-center d-block d-sm-none">
+            <p class="h5 text-center">Forensic Digital Evidence &amp; Communication Surveillance Consultancy</p>
+            <p class="h3 text-center">
+                <i id="phone" class="u-fa-brand fa-duotone fa-solid fa-phone" ></i> <a href="tel:+447970123407">07970 123 407</a></p>
+            <p class="h6 text-center d-block d-sm-none">
                 (Tap to dial)
-            </h6>
+            </p>
             <div class="d-block d-lg-none"><br></div>
-            <h3 class="text-center">
-                <p><i id="globe" class="fa-duotone fa-solid fa-globe" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Available Worldwide</p></h3>
-            <h3 class="text-center">
-			<i id="contact-icon" class="fa-duotone fa-solid fa-envelope" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i>
+            <p class="h3 text-center mb-3"><i id="globe" class="u-fa-brand fa-duotone fa-solid fa-globe"></i> Available Worldwide</p>
+            <p class="h3 text-center">
+			<i id="contact-icon" class="u-fa-brand fa-duotone fa-solid fa-envelope"></i>
               <a href="contact.php">Contact form</a>
-            </h3>
+            </p>
         </div>
     </div>

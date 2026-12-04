@@ -11,8 +11,10 @@ body { margin: 0; font-family: "Montserrat", -apple-system, BlinkMacSystemFont, 
        font-size: 16px; font-weight: 400; line-height: 1.5; color: #212529; text-align: left; background-color: #fff; padding-bottom: 20px; }
 [hidden] { display: none !important; }
 hr { box-sizing: content-box; height: 0; overflow: visible; margin: 1rem 0; border: 0; border-top: 1px solid rgba(0, 0, 0, .1); }
-h1, h2, h3, h4, h5, h6 { margin-top: 0; margin-bottom: .5rem; font-weight: 500; line-height: 1.2; }
+h1, h2, h3, h4, h5, h6, .h3, .h5, .h6 { margin-top: 0; margin-bottom: .5rem; font-weight: 500; line-height: 1.2; }
 h1 { font-size: 2.5rem; } h2 { font-size: 2rem; } h3 { font-size: 1.75rem; } h4 { font-size: 1.5rem; } h5 { font-size: 1.25rem; } h6 { font-size: 1rem; }
+/* Heading-look classes for text that is not a heading (jumbotron tagline/phone): keeps h1 > h2 order for screen readers (PageSpeed a11y, 4 Dec 2026). */
+.h3 { font-size: 1.75rem; } .h5 { font-size: 1.25rem; } .h6 { font-size: 1rem; } .mb-3 { margin-bottom: 1rem !important; }
 .display-1 { font-size: 6rem; font-weight: 300; line-height: 1.2; }
 p { margin-top: 0; margin-bottom: 1rem; }
 ul { margin-top: 0; margin-bottom: 1rem; }
@@ -57,7 +59,7 @@ footer { display: block; }
 .collapse:not(.show) { display: none; }
 .navbar-toggler { padding: .25rem .75rem; font-size: 1.25rem; line-height: 1; background-color: transparent; border: 1px solid transparent; border-radius: .25rem; cursor: pointer; }
 .navbar-dark .navbar-brand, .navbar-dark .navbar-brand:hover { color: #fff; }
-.navbar-dark .navbar-nav .nav-link { color: rgba(255, 255, 255, .5); }
+.navbar-dark .navbar-nav .nav-link { color: rgba(255, 255, 255, .6); }   /* was .5 = 4.2:1 on #343a40; .6 = 5.3:1 (WCAG AA 4.5) */
 .navbar-dark .navbar-nav .nav-link:hover, .navbar-dark .navbar-nav .nav-link:focus { color: rgba(255, 255, 255, .75); }
 .navbar-dark .navbar-nav .active > .nav-link, .navbar-dark .navbar-nav .nav-link.active { color: #fff; }
 .navbar-dark .navbar-toggler { color: rgba(255, 255, 255, .5); border-color: rgba(255, 255, 255, .1); }
@@ -132,3 +134,14 @@ h1, h2, h3, p { font-family: "Montserrat", sans-serif; }
 .navbar-light .navbar-nav .nav-link:hover { color: rgba(0, 0, 0, .7); }
 .navbar-light .navbar-nav .active > .nav-link { color: rgba(0, 0, 0, .9); }
 .navbar-brand.nav-link { display: inline-block; }
+
+/* Lifted from style="" attributes so the CSP needs no 'unsafe-inline' (4 Dec 2026).
+   !important gives them the precedence the inline styles had (an inline style beats every normal rule). */
+.u-fa-brand { --fa-primary-color: #fa4a04 !important; --fa-secondary-color: #fa4a04 !important; }
+.u-fa-warn-yellow { --fa-primary-color: black !important; --fa-secondary-color: yellow !important; --fa-secondary-opacity: 1.0 !important; }
+.u-fa-warn-brand { --fa-primary-color: black !important; --fa-secondary-color: #fa4a04 !important; --fa-secondary-opacity: 1.0 !important; }
+.u-mx-auto { margin-left: auto !important; margin-right: auto !important; }
+.u-list-none { list-style-type: none !important; }
+.u-fs-110 { font-size: 1.1rem !important; }
+.u-btn-brand { background-color: #fa4a04 !important; border-color: #fa4a04 !important; }
+.u-cf-net { --cf-accent:#fa4a04 !important; --cf-knob:#fa4a04 !important; --cf-knobfg:#fff !important; --cf-fg:#212529 !important; --cf-muted:#6c757d !important; --cf-line:#dee2e6 !important; --cf-card:#fff !important; --cf-field:#fff !important; --cf-track:#e9ecef !important; margin-bottom:2rem !important; }

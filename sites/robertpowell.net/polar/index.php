@@ -10,7 +10,7 @@
  */
 declare(strict_types=1);
 
-header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; "
      . "media-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
 header('X-Robots-Tag: noindex, nofollow, noarchive');
 header('Referrer-Policy: no-referrer');
@@ -40,22 +40,7 @@ $h = fn(?string $s): string => htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUB
 <meta name="author" content="Robert Powell">
 <title><?= $h($title !== '' ? $title : 'Video') ?></title>
 <link rel="icon" href="/favicon.ico">
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
-  body { background: #0b1120; color: #e2e8f0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-         display: grid; place-items: center; padding: 1.5rem; }
-  main { width: min(100%, 72rem); text-align: center; }
-  h1 { font-size: clamp(1.1rem, 2.5vw, 1.5rem); font-weight: 500; letter-spacing: -0.01em; margin: 0 0 1rem; color: #cbd5e1; }
-  video { display: block; width: 100%; max-height: 82vh; background: #000; border-radius: 10px; outline: none; }
-  p.note { color: #94a3b8; margin: 1rem 0 0; font-size: 0.9rem; }
-  .bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 0.9rem 0 0; }
-  .dl { display: inline-block; padding: 0.55rem 1.1rem; border: 1px solid #334155; border-radius: 8px; color: #e2e8f0;
-        background: #1e293b; text-decoration: none; font-size: 0.95rem; }
-  .dl:hover { background: #334155; }
-  .copy { color: #64748b; font-size: 0.85rem; }
-</style>
+<link rel="stylesheet" href="polar.css?v=1796379388">
 </head>
 <body>
 <main>

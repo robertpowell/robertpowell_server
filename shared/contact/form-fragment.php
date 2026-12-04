@@ -1,53 +1,6 @@
 <?php /* Contact form fragment. Needs $token and $privacy_url. Colours come from CSS vars set by the page:
    --cf-fg --cf-muted --cf-line --cf-card --cf-field --cf-accent --cf-ok --cf-bad --cf-track --cf-knob --cf-knobfg */ ?>
-<style>
-  .cf { background:var(--cf-card,#fff); border:1px solid var(--cf-line,#cbd5e1); border-radius:14px; padding:1.5rem; color:var(--cf-fg,#0f172a); font-size:1rem; line-height:1.5; text-align:left; }
-  .cf label { display:block; font-size:.8rem; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--cf-muted,#64748b); margin:0 0 .35rem; }
-  .cf .f { margin-bottom:1.1rem; position:relative; }
-  .cf .cipher { position:absolute; display:flex; align-items:center; pointer-events:none; overflow:hidden;
-    white-space:pre; box-sizing:border-box; color:var(--cf-fg,#0f172a); font-variant-ligatures:none; }
-  .cf .cipher .on { color:var(--cf-cipher,#d97706); text-shadow:0 0 6px var(--cf-cipher-glow,rgba(217,119,6,.35)); }
-  @media (prefers-color-scheme: dark) { .cf .cipher .on { color:var(--cf-cipher-dark,#33ff33); text-shadow:0 0 6px var(--cf-cipher-dark-glow,rgba(51,255,51,.45)); } }
-  :root[data-theme="dark"] .cf .cipher .on { color:var(--cf-cipher-dark,#33ff33); text-shadow:0 0 6px var(--cf-cipher-dark-glow,rgba(51,255,51,.45)); }
-  :root[data-theme="light"] .cf .cipher .on { color:var(--cf-cipher,#d97706); text-shadow:0 0 6px var(--cf-cipher-glow,rgba(217,119,6,.35)); }
-  .cf .cipher .t { display:inline; white-space:inherit; }
-  .cf .cipher.multi { display:block; white-space:pre-wrap; word-wrap:break-word; overflow-wrap:anywhere; }
-  .cf textarea.ciphered { color:transparent !important; caret-color:transparent; }
-  .cf input.ciphered { color:transparent !important; caret-color:transparent; }
-  .cf input, .cf textarea { width:100%; font:inherit; font-family:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace; font-size:.95rem; color:var(--cf-fg,#0f172a); background:var(--cf-field,#fff); border:1px solid var(--cf-line,#cbd5e1);
-    border-radius:8px; padding:.65rem .8rem; outline:none; transition:border-color .15s, box-shadow .15s; box-sizing:border-box; }
-  .cf input:focus, .cf textarea:focus { border-color:var(--cf-accent,#0f172a); box-shadow:0 0 0 3px color-mix(in srgb, var(--cf-accent,#0f172a) 18%, transparent); }
-  .cf textarea { min-height:9rem; resize:vertical; }
-  .cf .err { color:var(--cf-bad,#b91c1c); font-size:.85rem; margin:.3rem 0 0; min-height:1em; }
-  .cf .hp { position:absolute; left:-10000px; top:auto; width:1px; height:1px; overflow:hidden; }
-  .cf .privacy-note { font-size:.8rem; color:var(--cf-muted,#64748b); margin:0 0 1rem; }
-  .cf .privacy-note a { color:var(--cf-fg,#0f172a); }
-  .cf .slide { position:relative; height:56px; border-radius:28px; background:var(--cf-track,#e2e8f0); border:1px solid var(--cf-line,#cbd5e1);
-    user-select:none; -webkit-user-select:none; touch-action:pan-y; overflow:hidden; margin-top:.5rem; }
-  .cf .slide .fill { position:absolute; inset:0; width:0; background:var(--cf-accent,#0f172a); opacity:.14; transition:width .05s linear; }
-  .cf .slide .hint { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:.5rem;
-    font-weight:600; letter-spacing:.02em; color:var(--cf-muted,#64748b); pointer-events:none; transition:opacity .2s; }
-  .cf .slide .hint .chev { display:inline-block; animation:cf-nudge 1.4s ease-in-out infinite; }
-  @keyframes cf-nudge { 0%,100% { transform:translateX(0); opacity:.5 } 50% { transform:translateX(6px); opacity:1 } }
-  .cf .slide .knob { position:absolute; top:3px; left:3px; width:48px; height:48px; border-radius:50%; background:var(--cf-knob,var(--cf-accent,#0f172a));
-    color:var(--cf-knobfg,#fff); display:grid; place-items:center; cursor:grab; box-shadow:0 2px 8px rgba(0,0,0,.25);
-    touch-action:none; outline:none; transition:transform .05s linear; }
-  .cf .slide .knob:focus-visible { box-shadow:0 0 0 3px color-mix(in srgb, var(--cf-accent,#0f172a) 40%, transparent), 0 2px 8px rgba(0,0,0,.25); }
-  .cf .slide.dragging .knob { cursor:grabbing; transition:none; }
-  .cf .slide.dragging .hint { opacity:.35; }
-  .cf .slide.done .knob { cursor:default; }
-  .cf .slide.done .hint, .cf .slide.busy .hint { opacity:1; color:var(--cf-fg,#0f172a); }
-  .cf .slide.done .hint .chev, .cf .slide.busy .hint .chev { display:none; }
-  .cf .slide.locked { pointer-events:none; opacity:.6; }
-  .cf .knob svg { width:22px; height:22px; }
-  .cf .knob .shackle { transition:transform .25s ease; transform-origin:20px 50%; }
-  .cf .slide.done .knob .shackle { transform:translateY(-3px) rotate(-30deg); }
-  .cf .kbd { font-size:.78rem; color:var(--cf-muted,#64748b); margin:.5rem 0 0; }
-  .cf .status { margin-top:1rem; padding:.9rem 1rem; border-radius:10px; font-size:.95rem; display:none; }
-  .cf .status.ok  { display:block; background:color-mix(in srgb, var(--cf-ok,#15803d) 12%, transparent); color:var(--cf-ok,#15803d); }
-  .cf .status.bad { display:block; background:color-mix(in srgb, var(--cf-bad,#b91c1c) 12%, transparent); color:var(--cf-bad,#b91c1c); }
-  .cf.sent .f, .cf.sent .slide, .cf.sent .kbd, .cf.sent .privacy-note { display:none; }
-</style>
+<?php require_once __DIR__ . '/page-css.php'; if (!contact_css_external()) { echo '<style>', contact_css_form(), "</style>\n"; } elseif (!contact_css_has_shell()) { echo contact_css_link($GLOBALS['theme']), "\n"; } ?>
 <form id="cf" class="cf" method="post" action="/contact.php" novalidate autocomplete="on">
   <input type="hidden" name="token" value="<?= htmlspecialchars($token, ENT_QUOTES) ?>">
   <input type="hidden" name="slide_ms" value="0">

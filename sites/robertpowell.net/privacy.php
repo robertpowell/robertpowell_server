@@ -4,7 +4,7 @@ if (checkAllowedIP($_SERVER['REMOTE_ADDR']) == 0) {
     http_response_code(403);
     // The 403 short-circuits before header.php, so send the baseline CSP here.
     // Apache cannot supply it: this response is PHP at URI '/', not a .html path.
-    header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'");
+    header("Content-Security-Policy: default-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'");
     include('403.html');
     exit;
 }
@@ -13,7 +13,7 @@ include ('header.php');
 
 <div id="main" class="container text-justify">
     <div class="col col-sm-1"></div>
-    <div class="col col-sm-10" style="margin-left: auto; margin-right: auto">
+    <div class="u-mx-auto col col-sm-10">
         <h3><i class="fal fa-lock-alt"></i> Privacy Policy</h3>
         <p>This policy applies from 29th November 2026 - Version 2.1</p>
         <p>This Privacy Policy describes what information I collect when you visit this website or contact me through it, why I collect it and how long I keep it. It is written to comply with UK data protection law (UK GDPR and the Data Protection Act 2018).</p>

@@ -1,6 +1,6 @@
 <footer>
     <hr>
-    <p><i class="fa-duotone fa-solid fa-copyright" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> Robert Powell 2000 - <?= date('Y') ?></p>
+    <p><i class="u-fa-brand fa-duotone fa-solid fa-copyright"></i> Robert Powell 2000 - <?= date('Y') ?></p>
 </footer>
 </div>
 
@@ -10,7 +10,7 @@
 
         <div class="modal-content">
             <div class="modal-header d-block">
-                <h3 class="modal-title text-black text-center" id="myModalTitle"><i class="fad fa-exclamation-triangle fa-2x" style="--fa-primary-color: black; --fa-secondary-color: #fa4a04; --fa-secondary-opacity: 1.0"></i> Robert Powell</h3>
+                <h3 class="modal-title text-black text-center" id="myModalTitle"><i class="u-fa-warn-brand fad fa-exclamation-triangle fa-2x"></i> Robert Powell</h3>
                 <button type="button" class="close" data-dismiss="modal" aria-label="Close"><i class="fal fa-times fa-2x text-white"></i></button>
             </div>
             <div id="modalbody" class="modal-body">
@@ -19,12 +19,12 @@
 					</div>
                 <div class="text-center">
                     <p>If you need to contact me you can do so using the details below.</p>
-                    <h4><i class="fa-duotone fa-solid fa-phone" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;" ></i><a href="tel:+447970123407"> +44 7970 123 407</a></h4>
+                    <h4><i class="u-fa-brand fa-duotone fa-solid fa-phone" ></i><a href="tel:+447970123407"> +44 7970 123 407</a></h4>
                     <div class="d-block d-sm-none">(Tap to dial)</div>
-		<h4><i class="fa-duotone fa-solid fa-envelope" style="--fa-primary-color: #fa4a04; --fa-secondary-color: #fa4a04;"></i> <a href="contact.php">Contact form</a></h4>
+		<h4><i class="u-fa-brand fa-duotone fa-solid fa-envelope"></i> <a href="contact.php">Contact form</a></h4>
                 </div>
                 <div class="modal-footer bg-light">
-                    <button type="button" class="btn btn-info" style="background-color: #fa4a04; border-color: #fa4a04;" data-dismiss="modal">Close</button>
+                    <button type="button" class="u-btn-brand btn btn-info" data-dismiss="modal">Close</button>
                 </div>
             </div>
 

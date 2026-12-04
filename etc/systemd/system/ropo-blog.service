@@ -13,6 +13,7 @@ ExecStart=/opt/ropo-blog/venv/bin/gunicorn \
     --bind 127.0.0.1:8404 \
     --timeout 45 --graceful-timeout 20 \
     --access-logfile - --error-logfile - \
+    --no-control-socket \
     --chdir /opt/ropo-blog/app \
     blog:app
 Restart=on-failure

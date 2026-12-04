@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ site }}{% endblock %}</title>
+<meta name="description" content="{% block description %}{{ tagline }}{% endblock %}">
 <link rel="alternate" type="application/rss+xml" title="{{ site }}" href="{{ url_for('feed') }}">
 <script src="{{ url_for('static', filename='theme.js') }}?v={{ static_v('theme.js') }}"></script>
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}?v={{ static_v('favicon.svg') }}" type="image/svg+xml">

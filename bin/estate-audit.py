@@ -208,7 +208,12 @@ def audit():
                 bad("Web", f"{h}: {w['err']}"); continue
             if not w["http"].startswith("301 https://"):
                 bad("Web", f"{h}: http does not redirect to https (got {w['http'] or 'no answer'})")
-            if not re.match(r"(200|301|302|308|403) 0$", w["https"]):
+            if h.startswith("mta-sts."):
+                # Policy hosts (convention of 3 Dec 2026): only /.well-known/mta-sts.txt is served, so /
+                # must answer 404 over valid TLS. The policy file itself is checked under MTA-STS below.
+                if not re.match(r"404 0$", w["https"]):
+                    bad("Web", f"{h}: policy host should answer 404 at / (got {w['https'] or 'no answer'})")
+            elif not re.match(r"(200|301|302|308|403) 0$", w["https"]):
                 bad("Web", f"{h}: https problem (got {w['https'] or 'no answer'})")
             if not w["hsts"]:
                 bad("Web", f"{h}: no HSTS")

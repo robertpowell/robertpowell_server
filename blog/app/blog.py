@@ -3,6 +3,7 @@
 Flask + SQLite. No ORM, no migrations framework; the schema is one file and the
 queries are short enough to read.
 """
+import html as html_mod
 import io
 import secrets
 import os
@@ -16,7 +17,7 @@ from zoneinfo import ZoneInfo
 import markdown as md
 import nh3
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
-                   send_from_directory, session, url_for, Response)
+                   send_file, send_from_directory, session, url_for, Response)
 from werkzeug.security import check_password_hash
 from werkzeug.utils import secure_filename
 
@@ -104,9 +105,75 @@ MD_EXTENSIONS = ["extra", "sane_lists", "nl2br", "pymdownx.tilde"]
 MD_CONFIG = {"pymdownx.tilde": {"subscript": False}}   # ~~strike~~ only, no ~subscript~
 
 
-def render_markdown(text):
+def render_markdown(text, enrich=True):
     html = md.markdown(text or "", extensions=MD_EXTENSIONS, extension_configs=MD_CONFIG)
-    return nh3.clean(html, tags=ALLOWED_TAGS, attributes=ALLOWED_ATTRS, url_schemes=URL_SCHEMES)
+    html = nh3.clean(html, tags=ALLOWED_TAGS, attributes=ALLOWED_ATTRS, url_schemes=URL_SCHEMES)
+    return enrich_images(html) if enrich else html
+
+
+# Pictures in a post body come out of nh3 as <img src="/media/..." alt="..."> and nothing else, so
+# the browser knows neither their size (every one shifted the page when it arrived: CLS 0.80 on
+# the front page, PageSpeed 3 Dec 2026) nor that a smaller copy would do (a phone fetched the full
+# 1600px, 572 KB file for a 372px slot: LCP 3.6 s). This step, after sanitising, adds what the
+# browser needs. Only /media/ pictures are touched; values come from the files, never from the post.
+DERIVED_WIDTHS = (480, 800, 1200)
+IMG_SIZES = "(min-width:900px) 90vw, (min-width:576px) 34rem, 100vw"   # mirrors --measure in style.css
+_IMG_TAG = re.compile(r"<img\b([^>]*)>")
+_IMG_ATTR = re.compile(r'(src|alt|title)="([^"]*)"')
+_image_sizes = {}                     # rel path -> ((mtime_ns, size), (w, h, animated))
+
+
+def image_size(rel):
+    """(width, height, animated) of MEDIA_DIR/rel, or None. Cached per file version."""
+    path = os.path.join(app.config["MEDIA_DIR"], rel)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _image_sizes.get(rel)
+    if hit and hit[0] == key:
+        return hit[1]
+    try:
+        from PIL import Image
+        with Image.open(path) as img:
+            val = (img.width, img.height, bool(getattr(img, "is_animated", False)))
+    except Exception:
+        val = None
+    _image_sizes[rel] = (key, val)
+    return val
+
+
+def enrich_images(html):
+    first = [True]
+
+    def fix(m):
+        attrs = dict(_IMG_ATTR.findall(m.group(1)))
+        src = attrs.get("src", "")
+        if not src.startswith("/media/"):
+            return m.group(0)
+        from urllib.parse import unquote
+        rel = unquote(src[len("/media/"):]).split("?", 1)[0]
+        size = image_size(rel)
+        if not size:
+            return m.group(0)
+        w, h, animated = size
+        out = ['src="%s"' % src, 'alt="%s"' % attrs.get("alt", "")]
+        if attrs.get("title"):
+            out.append('title="%s"' % attrs["title"])
+        out.append('width="%d" height="%d"' % (w, h))
+        if not animated:
+            cands = ["%s?w=%d %dw" % (src, dw, dw) for dw in DERIVED_WIDTHS if dw < w]
+            if cands:
+                out.append('srcset="%s, %s %dw" sizes="%s"' % (", ".join(cands), src, w, IMG_SIZES))
+        if first[0]:
+            out.append('fetchpriority="high"')          # the first picture is usually the LCP element
+            first[0] = False
+        else:
+            out.append('loading="lazy" decoding="async"')
+        return "<img %s>" % " ".join(out)
+
+    return _IMG_TAG.sub(fix, html)
 
 
 def tags_for(post_id):
@@ -234,6 +301,18 @@ def from_uk(text):
     return ""
 
 
+@app.template_filter("excerpt")
+def excerpt(text, limit=155):
+    """Plain-text start of a post body for <meta name="description">: markdown rendered, tags
+    dropped, whitespace collapsed, cut at a word boundary. Empty for a post with no text."""
+    plain = re.sub(r"<[^>]+>", " ", render_markdown(text, enrich=False))
+    plain = " ".join(html_mod.unescape(plain).split())
+    if len(plain) <= limit:
+        return plain
+    cut = plain[:limit].rsplit(" ", 1)[0]
+    return cut + "\u2026"
+
+
 @app.template_filter("pretty_date")
 def pretty_date(value):
     if not value:
@@ -332,7 +411,8 @@ def feed():
     rows = db().execute(
         "SELECT * FROM posts WHERE status='published' AND kind='post' "
         "ORDER BY published_at DESC LIMIT 25").fetchall()
-    xml = render_template("feed.xml", posts=rows, render=render_markdown)
+    xml = render_template("feed.xml", posts=rows,
+                          render=lambda text: render_markdown(text, enrich=False))
     return Response(xml, mimetype="application/rss+xml")
 
 
@@ -442,12 +522,45 @@ def public_media():
     return _public_media["files"]
 
 
+def derived_path(filename, width):
+    """MEDIA_DIR/_derived/<width>/<filename>, made on first use with Pillow (same WebP quality as an
+    upload). None = serve the original: not a still picture, or not wider than the requested width."""
+    size = image_size(filename)
+    if not size or size[2] or size[0] <= width:
+        return None
+    out = os.path.join(app.config["MEDIA_DIR"], "_derived", str(width), filename)
+    src = os.path.join(app.config["MEDIA_DIR"], filename)
+    try:
+        if os.path.exists(out) and os.stat(out).st_mtime >= os.stat(src).st_mtime:
+            return out
+        from PIL import Image
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with Image.open(src) as img:
+            k = width / img.width
+            small = img.resize((width, max(1, round(img.height * k))), Image.LANCZOS)
+            tmp = out + ".tmp-%d" % os.getpid()
+            if img.format == "PNG":
+                small.save(tmp, "PNG", optimize=True)
+            else:
+                small.convert("RGB").save(tmp, "WEBP", quality=app.config["UPLOAD_WEBP_QUALITY"], method=6)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, out)
+        return out
+    except Exception as e:                       # a resize that fails costs bytes, not the picture
+        app.logger.warning("derived image %s@%d failed: %s", filename, width, e)
+        return None
+
+
 @app.route("/media/<path:filename>")
 def media(filename):
     admin = bool(session.get("admin"))
     if not admin and filename not in public_media():
         abort(404)
-    resp = send_from_directory(app.config["MEDIA_DIR"], filename, conditional=True)
+    width = request.args.get("w", type=int)
+    if width in DERIVED_WIDTHS and (small := derived_path(filename, width)):
+        resp = send_file(small, conditional=True)
+    else:
+        resp = send_from_directory(app.config["MEDIA_DIR"], filename, conditional=True)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     if filename in public_media():
         resp.headers["Cache-Control"] = "public, max-age=86400"
