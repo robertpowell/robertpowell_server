@@ -53,6 +53,9 @@ SPF_KNOWN = {"ip4:178.62.75.145", "ip4:188.166.137.38", "ip6:2a03:b0c0:1:e0:0:1:
 ACCEPTED = [
     (r"fleetfootclinic\.(co\.)?uk", r"unrecognised TXT at fleetfootclinic\.(co\.)?uk: \"google-site-verification", "Google Search Console ownership record"),
     (r"robertpowell\.com", r"veritypowell\.robertpowell\.com: no HSTS", "cPanel scaffolding hosts for Verity's sites"),
+    # 4 Dec 2026: craft.ropo.work is RP's Craft (craft.do) custom domain. Only document links answer there;
+    # the front address is 404 over valid TLS. Any other answer (or a bad certificate) still fails.
+    (r"ropo\.work", r"craft\.ropo\.work: https problem \(got 404 0\)", "Craft documents custom domain: only document links are served"),
     # 2 Dec 2026: all three servers share DigitalOcean's 2a03:b0c0:1:e0::/64 with other customers, and Spamhaus
     # lists IPv6 by /64. Mail leaves over IPv4 only. Only "XBL alone" is accepted: any other list fails.
     (r".*", r"^2a03:b0c0:1:e0:\S+ \(.*\) is on Spamhaus XBL$", "DigitalOcean's shared IPv6 block is on Spamhaus XBL (mail leaves over IPv4 only)"),
