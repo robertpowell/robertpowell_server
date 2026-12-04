@@ -30,6 +30,8 @@ FOLLOWUP_CRON = "/etc/cron.d/estate-audit-followup"   # temporary hourly re-chec
 RECHECK_AFTER = 180          # seconds before failures are re-tested, so a blip is not reported
 SPAMHAUS_KEY_FILE = "/etc/spamhaus-dqs.key"   # Spamhaus Data Query Service key (root only, not in git)
 CERT_MIN_DAYS = 14           # Let's Encrypt renews at 30 days left; under 14 means renewal is failing
+CERT_SHORT_LIFE = 10         # a certificate valid for fewer days than this in total is a 6-day one
+CERT_SHORT_MIN_DAYS = 2      # ...and is renewed with about 3 days left; under 2 means renewal is failing
 
 # Zones left out entirely (RP, 25 Nov 2026: Verity's domain is not ours to tidy yet).
 SKIP_ZONES = {"veritypowell.com"}
@@ -130,9 +132,13 @@ def web(host):
     o["hsts"] = "strict-transport-security" in sh("curl", "-sI", "-m", "10", *res, f"https://{host}/").lower()
     try:
         s = ssl.create_default_context().wrap_socket(socket.create_connection((ip, 443), timeout=10), server_hostname=host)
-        na = s.getpeercert()["notAfter"]; s.close()
+        pc = s.getpeercert(); na = pc["notAfter"]; s.close()
         exp = datetime.datetime.strptime(na, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=datetime.timezone.utc)
+        beg = datetime.datetime.strptime(pc["notBefore"], "%b %d %H:%M:%S %Y %Z").replace(tzinfo=datetime.timezone.utc)
         o["days"] = (exp - datetime.datetime.now(datetime.timezone.utc)).days
+        # Let's Encrypt 6-day ("shortlived") certificates, on ropo.uk since 4 Dec 2026: these are
+        # renewed about half way through, so the 14-day rule cannot apply to them.
+        o["short"] = (exp - beg).days < CERT_SHORT_LIFE
     except Exception as e:
         o["days"] = None; o["certerr"] = str(e)[:80]
     return o
@@ -221,7 +227,7 @@ def audit():
                 bad("Certificates", f"{h}: certificate could not be read ({w.get('certerr', '')})")
             else:
                 mindays = w["days"] if mindays is None else min(mindays, w["days"])
-                if w["days"] < CERT_MIN_DAYS:
+                if w["days"] < (CERT_SHORT_MIN_DAYS if w.get("short") else CERT_MIN_DAYS):
                     bad("Certificates", f"{h}: certificate expires in {w['days']} days")
             cname = any(r["type"] == "CNAME" for r in mine)
             cpanel = any(r["content"].startswith("85.118.") for r in mine)

@@ -18,4 +18,4 @@ RewriteRule ^ https://%1%{REQUEST_URI} [R=308,L,NE]
 # HSTS on the redirect itself. Some sites set HSTS in their docroot .htaccess, which a vhost-level
 # redirect never reaches, so their www host lost the header when it started redirecting. setifempty
 # leaves any HSTS the vhost already sets (e.g. with preload) untouched; www hosts only.
-Header always setifempty Strict-Transport-Security "max-age=63072000; includeSubDomains" "expr=%{HTTP_HOST} =~ /^www\./i"
+Header always setifempty Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" "expr=%{HTTP_HOST} =~ /^www\./i"
