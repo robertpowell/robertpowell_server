@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""17:00 "uncommitted work" alert with a Commit link (3 Dec 2026).
+"""Hourly "uncommitted work" alert with a Commit link (3 Dec 2026; hourly since 4 Dec 2026).
 
   commit-alert check [--now]   If live files differ from /srv/rp-server, or the checkout has
                                uncommitted / unpushed work, send ONE Pushover with a one-time
                                link to https://robertpowell.net/commit/. Silent when in sync.
-                               Cron calls it at 16:00 and 17:00 UTC; it only acts when it is
-                               17:00 in London (so it follows summer time). --now skips that.
+                               With "hourly": true in the settings, cron calls it every hour and
+                               it acts from 07:00 to 22:00 London time: it alerts when the
+                               uncommitted work is new or has changed since the last alert, and
+                               stays quiet while nothing has moved, except at 17:00, when it
+                               always reminds. Work done overnight is reported at 07:00.
+                               Without "hourly" it acts only at 17:00 London time.
+                               --now skips the clock and the "already told you" test.
   commit-alert check --test    Send the alert now even if everything is in sync (to try the page).
   commit-alert run             Started by commit-alert.path when the web page drops a request
                                into /var/lib/commit-alert/requests. Checks the token, runs
@@ -43,6 +48,9 @@ STATE = "/var/lib/commit-alert"
 REQS = STATE + "/requests"
 PENDING = STATE + "/pending.json"
 RESULT = STATE + "/result.json"
+ALERTED = STATE + "/alerted.json"       # fingerprint of the work the last alert was about (root only)
+HOURLY = bool(CONF.get("hourly"))
+HOURS = range(7, 23)                    # London hours in which an hourly check may alert
 CREDS = CONF["pushover_env"]
 PINFILE = "/etc/commit-alert.pin"
 PIN_TRIES = 3
@@ -162,16 +170,44 @@ def summary(st):
     return ", ".join(parts)
 
 
+def fingerprint(st):
+    """Changes whenever the uncommitted / unpushed work does (names AND contents)."""
+    h = hashlib.sha256(json.dumps([st["dirty"], st["ahead"]]).encode())
+    for path in ([REPO] if MODE == "mirror" else [r["path"] for r in st["per"]]):
+        g = ["git", "-C", path]
+        h.update(sh(g + ["diff", "HEAD"])[1].encode())
+        h.update(sh(g + ["rev-parse", "HEAD"])[1].encode())
+        if MODE == "mirror":            # new files are not in `git diff`: use size + time
+            for f in sh(g + ["ls-files", "--others", "--exclude-standard"])[1].splitlines():
+                try:
+                    s = os.stat(os.path.join(path, f))
+                    h.update(f"{f} {s.st_size} {int(s.st_mtime)}".encode())
+                except OSError:
+                    pass
+    return h.hexdigest()
+
+
 def cmd_check(force, test=False):
-    if not force and datetime.now(ZoneInfo("Europe/London")).hour != 17:
+    hour = datetime.now(ZoneInfo("Europe/London")).hour
+    if not force and (hour not in HOURS if HOURLY else hour != 17):
         return
     st = state()
     if not (st["dirty"] or st["ahead"]) and not test:
-        for p in (PENDING,):
+        for p in (PENDING, ALERTED):
             if os.path.exists(p):
                 os.remove(p)
         log("in sync, nothing to send")
         return
+    fp = fingerprint(st)
+    if HOURLY and not force and hour != 17:
+        try:
+            last = json.load(open(ALERTED))
+        except Exception:
+            last = {}
+        # Same work as the last alert, and that alert's link still works: no repeat until 17:00.
+        if last.get("fingerprint") == fp and os.path.exists(PENDING):
+            log(f"still out of sync ({summary(st)}), unchanged since the last alert: no repeat")
+            return
     token = secrets.token_hex(32)
     names = st["dirty"]
     today = datetime.now(ZoneInfo("Europe/London"))
@@ -187,7 +223,10 @@ def cmd_check(force, test=False):
         body += f"\n(+{len(names) - 6} more)"
     if st["behind"]:
         body += f"\nNote: GitHub is {st['behind']} ahead of this box."
-    pushover(f"{HOST}: uncommitted work", body, URL + token, "Review and commit")
+    if pushover(f"{HOST}: uncommitted work", body, URL + token, "Review and commit") and not test:
+        with open(os.open(ALERTED + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+            json.dump({"fingerprint": fp, "when": int(time.time())}, fh)
+        os.replace(ALERTED + ".tmp", ALERTED)
 
 
 def pin_hash(pin, salt):
