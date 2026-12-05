@@ -10,6 +10,9 @@ WHAT IT COLLECTS (read-only)
   * every cron job: /etc/crontab, /etc/cron.d/*, the user crontabs, and the scripts
     /etc/crontab runs through run-parts (cron.daily and so on)
   * every systemd timer: its calendar, last trigger, next run, and its service's last result
+  * every pending one-off `at` job: when it will run, whose it is and its command (never the
+    environment `at -c` also prints, which can hold anything). Added 5 Dec 2026 (RoPo: "add
+    pending at jobs to the exporter"), so reminder emails show on the checks page too
   * when each cron job last STARTED, from cron's own lines in the journal. They are kept in
     a state file, so the record outlives the journal (FFC keeps only 7 days)
   * every Let's Encrypt certificate certbot manages (lineage, names, validity, how it is
@@ -37,15 +40,17 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 sys.dont_write_bytecode = True
 
-VERSION = "2026-12-05.4"
+VERSION = "2026-12-05.5"
 STATE_DIR = "/var/lib/estate-checks"
 SNAPSHOT = os.path.join(STATE_DIR, "snapshot.json")
 STATE = os.path.join(STATE_DIR, "starts.json")
@@ -489,6 +494,66 @@ def certs(problems):
     return out
 
 
+AT_TIME = "%a %b %d %H:%M:%S %Y"
+
+
+def at_command(text):
+    """The command part of `at -c` output: the lines after its `cd ... || { ... }` block.
+    The environment lines before it are never kept."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("cd ") and line.rstrip().endswith("{"):
+            j = i + 1
+            while j < len(lines) and lines[j].strip() != "}":
+                j += 1
+            body = [l.strip() for l in lines[j + 1:]]
+            break
+    else:
+        return ""
+    if body and body[0].startswith("${SHELL:-/bin/sh} << ") and "DELIM" in body[0]:   # at 3.1 heredoc form
+        body = [l for l in body[1:] if "marcinDELIMITER" not in l and "DELIM" not in l]
+    return "; ".join(l for l in body if l and not l.startswith("#"))[:300]
+
+
+def at_jobs(problems):
+    """Pending `at` jobs (one-off). A box without `at` simply has none."""
+    if not shutil.which("atq"):
+        return []
+    try:
+        rc, out, err = run(["atq"], timeout=20)
+    except Exception as e:      # noqa
+        problems.append("atq could not run (%s)" % type(e).__name__)
+        return []
+    if rc != 0:
+        problems.append("atq failed (rc %s)" % rc)
+        return []
+    try:
+        tz = ZoneInfo(box_tz())
+    except Exception:           # noqa
+        tz = timezone.utc
+    jobs = []
+    for line in out.splitlines()[:200]:
+        m = re.match(r"^(\d+)\s+(\w{3} \w{3} +\d+ \d\d:\d\d:\d\d \d{4}) (\S) (\S+)$", line.strip())
+        if not m:
+            problems.append("atq line not understood")
+            continue
+        jid, when, queue, user = m.groups()
+        try:
+            t = datetime.strptime(" ".join(when.split()), AT_TIME).replace(tzinfo=tz)
+            nxt = iso(int(t.timestamp()))
+        except ValueError:
+            nxt = None
+        try:
+            rc2, body, _ = run(["at", "-c", jid], timeout=20)
+            cmd = at_command(body) if rc2 == 0 else ""
+        except Exception:       # noqa
+            cmd = ""
+        jobs.append({"kind": "at", "source": "atq", "unit": "at job " + jid, "name": jid, "user": user,
+                     "queue": queue, "schedule": nxt or when, "next_run": nxt,
+                     "running": "yes" if queue == "=" else "no", "command": cmd, "logged": None})
+    return jobs
+
+
 def collect(state):
     problems = []
     jobs = cron_jobs(problems)
@@ -500,6 +565,7 @@ def collect(state):
         j["last_start"] = iso(s["last"]) if s else None
         j["starts_seen"] = s["count"] if s else 0
     jobs += timer_jobs(problems)
+    jobs += at_jobs(problems)
     results, have_rules = evaluate_rules(problems)
     for j in jobs:
         j["command"] = redact(j.get("command") or "")
