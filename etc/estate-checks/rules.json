@@ -1,7 +1,14 @@
 {
- "generated": "2026-12-05T18:57:12Z",
+ "generated": "2026-12-05T20:01:24Z",
  "box": "net",
  "rules": [
+  {
+   "id": "net-nda-tests",
+   "log": "/var/log/nda-tests.log",
+   "ok": "nda-tests result=PASSED .*email=sent$",
+   "fail": "nda-tests result=FAILED|nda-tests .*email=FAILED$",
+   "warn": "nda-tests result=PASSED .*email=plain$"
+  },
   {
    "id": "net-estate-audit",
    "log": "/var/log/estate-audit.log",

@@ -1,0 +1,24 @@
+#!/bin/bash
+# f2b-drift-report - the ONLY thing ropo.uk's f2b-drift-check key may run on this box
+# (fail2ban-common, 5 Dec 2026). authorized_keys:
+#   restrict,command="/usr/local/sbin/f2b-drift-report",from="<ropo.uk Tailscale v4>,<v6>" ssh-ed25519 ... f2b-drift-check@ropo.uk
+#
+# Input: SSH_ORIGINAL_COMMAND = the space-separated config files to checksum. Each must be a
+# fail2ban config path (below); anything else is refused and nothing runs. Output, unchanged
+# from the old root-shell command: `sha256sum <files>` (errors included), "--JAILS--", then
+# the live jail list, one per line, sorted. Read-only: it changes nothing on the box.
+set -uo pipefail
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+OK='^/etc/(f2b-notify\.conf|fail2ban/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?|systemd/system/fail2ban\.service\.d/[A-Za-z0-9_.-]+)$'
+read -r -a files <<< "${SSH_ORIGINAL_COMMAND:-}"
+if [ "${#files[@]}" -eq 0 ] || [ "${#files[@]}" -gt 200 ]; then
+    echo "f2b-drift-report: give 1-200 fail2ban config paths" >&2; exit 2
+fi
+for f in "${files[@]}"; do
+    if ! [[ $f =~ $OK ]] || [[ $f == *..* ]]; then
+        echo "f2b-drift-report: refused path (not a fail2ban config file)" >&2; exit 2
+    fi
+done
+sha256sum -- "${files[@]}" 2>&1
+echo '--JAILS--'
+fail2ban-client status 2>/dev/null | sed -n 's/.*Jail list:\s*//p' | tr ',' '\n' | tr -d ' ' | grep -v '^$' | sort
