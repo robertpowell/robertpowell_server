@@ -1,0 +1,64 @@
+{
+ "generated": "2026-12-05T18:57:12Z",
+ "box": "net",
+ "rules": [
+  {
+   "id": "net-estate-audit",
+   "log": "/var/log/estate-audit.log",
+   "ok": "all clear",
+   "fail": "problems? on \\d+ domain|Traceback"
+  },
+  {
+   "id": "net-site-visitor-report",
+   "log": "/var/log/visitor-report-all.log",
+   "ok": "\\d+ email\\(s\\) sent",
+   "fail": "Traceback"
+  },
+  {
+   "id": "net-polar-video-report",
+   "log": "/var/log/polar-video-report.log",
+   "ok": "sent: .*rc=0",
+   "fail": "rc=[1-9]|Traceback"
+  },
+  {
+   "id": "net-restic-backup",
+   "log": "/var/log/restic-backup.log",
+   "ok": "\\d \\d\\d:\\d\\d:\\d\\d done$",
+   "fail": "FAILED"
+  },
+  {
+   "id": "net-commit-alert",
+   "log": "/var/log/commit-alert.log",
+   "fail": "COMMIT FAILED|PUSH FAILED|REJECTED|pushover FAILED"
+  },
+  {
+   "id": "net-reboot-manager",
+   "log": "/var/log/reboot-manager.log",
+   "ok": "no reboot required|rebooting|post-boot: \\d+ ok, 0 failed|restarted",
+   "fail": "Traceback|post-boot: \\d+ ok, [1-9]\\d* failed"
+  },
+  {
+   "id": "net-visits-retention",
+   "log": "/var/log/visits-retention.log",
+   "fail": "ERROR|Traceback"
+  },
+  {
+   "id": "net-site-report-geodata",
+   "log": "/var/log/site-visitor-report.log",
+   "fail": "geodata: ERROR"
+  },
+  {
+   "id": "net-geoip-nftables",
+   "log": "/var/log/geoip-nftables-update.log",
+   "ok": "Validated; rules written",
+   "fail": "ERROR",
+   "warn": "WARNING"
+  },
+  {
+   "id": "net-f2b-update-ignoreip",
+   "log": "/var/log/f2b-update-ignoreip.log",
+   "ok": " ok: \\d+ node",
+   "fail": "FAILED"
+  }
+ ]
+}

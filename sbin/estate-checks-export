@@ -1,0 +1,527 @@
+#!/usr/bin/python3 -I
+"""estate-checks-export: what is scheduled on this box, and when each job last ran.
+
+The same script runs on every box in the estate (ropo.uk, robertpowell.net, FFC). It feeds
+the /dashboard/checks page on ropo.uk and the "Estate checks" section of ropo.uk's 07:00
+security email (RoPo, 5 Dec 2026: "a new page that lists all of the checks and daily emails
+that are done across the estate ... show times and expectations of results").
+
+WHAT IT COLLECTS (read-only)
+  * every cron job: /etc/crontab, /etc/cron.d/*, the user crontabs, and the scripts
+    /etc/crontab runs through run-parts (cron.daily and so on)
+  * every systemd timer: its calendar, last trigger, next run, and its service's last result
+  * when each cron job last STARTED, from cron's own lines in the journal. They are kept in
+    a state file, so the record outlives the journal (FFC keeps only 7 days)
+  * the result rules in /etc/estate-checks/rules.json: for each rule, whether the job's
+    log says ok or failed, and when. Only the VERDICT leaves the box, never the log text:
+    FFC holds patient data, and a log line could carry some.
+
+WHAT IT MUST NOT DO
+  * Change anything except its own state, snapshot and log.
+  * Send anything. No mail, no push. ropo.uk PULLS the snapshot over SSH (Tailscale only)
+    with a key that is forced to run `estate-checks-export --serve` and nothing else.
+  * Leak secrets. Commands are copied into the snapshot with anything that looks like a
+    credential (KEY=..., TOKEN=..., user:pass@, --password ...) replaced by <redacted>.
+
+USAGE
+  estate-checks-export            collect, write /var/lib/estate-checks/snapshot.json (cron, every 5 min)
+  estate-checks-export --print    collect and print the snapshot; write nothing
+  estate-checks-export --serve    print the last snapshot as written (the pull key's forced command)
+
+Source: dashboard repo (branch dashboard), estate-checks/. Installed to /usr/local/sbin on each box.
+"""
+import fcntl
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+sys.dont_write_bytecode = True
+
+VERSION = "2026-12-05.2"
+STATE_DIR = "/var/lib/estate-checks"
+SNAPSHOT = os.path.join(STATE_DIR, "snapshot.json")
+STATE = os.path.join(STATE_DIR, "starts.json")
+LOCK = os.path.join(STATE_DIR, ".lock")
+RULES = "/etc/estate-checks/rules.json"
+LOG = "/var/log/estate-checks-export.log"
+NAME_OK = re.compile(r"^[A-Za-z0-9_-]+$")          # cron.d and run-parts both skip other names
+ENV_LINE = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*=")
+SPECIAL = {"@reboot", "@yearly", "@annually", "@monthly", "@weekly", "@daily", "@midnight", "@hourly"}
+CMD_RE = re.compile(r"^\((?P<user>[^)]+)\) CMD \((?P<cmd>.*)\)$", re.S)
+RUN_PARTS = re.compile(r"run-parts\b.*?(/etc/cron\.(hourly|daily|weekly|monthly))")
+TAIL_BYTES = 512 * 1024
+FORGET_AFTER = 400 * 86400                          # drop start records not seen for 400 days
+
+SECRET_PATTERNS = [
+    (re.compile(r"(?i)\b([A-Z0-9_]*(?:PASS|PASSWORD|PASSWD|TOKEN|SECRET|APIKEY|API_KEY|AUTH|KEY)[A-Z0-9_]*)=(\"[^\"]*\"|'[^']*'|\S+)"), r"\1=<redacted>"),
+    (re.compile(r"(?i)(--?(?:password|passwd|pass|token|secret|api-?key|auth)[= ])(\"[^\"]*\"|'[^']*'|\S+)"), r"\1<redacted>"),
+    (re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), r"\1<redacted>@"),
+    (re.compile(r"(\bmysql\w*\b[^|;&]*?\s-p)(?=\S)\S+"), r"\1<redacted>"),   # mysql -pSECRET
+    (re.compile(r"(?i)(authorization:\s*(?:bearer|basic)\s+)\S+"), r"\1<redacted>"),
+]
+
+
+def redact(s):
+    for rx, rep in SECRET_PATTERNS:
+        s = rx.sub(rep, s)
+    return s[:600]
+
+
+def now_ts():
+    return int(time.time())
+
+
+def iso(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts else None
+
+
+def log(msg):
+    try:
+        with open(LOG, "a") as f:
+            f.write("%s %s\n" % (datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), msg))
+    except OSError:
+        pass
+
+
+def run(cmd, timeout=60):
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return p.returncode, p.stdout, p.stderr
+
+
+def read_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data, mode=0o600):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+# --------------------------------------------------------------------------- cron
+def logged_form(command):
+    """The command as cron writes it to the journal: \\% becomes %, and an unescaped % ends
+    the command (the rest is stdin)."""
+    out, i = [], 0
+    while i < len(command):
+        c = command[i]
+        if c == "\\" and i + 1 < len(command) and command[i + 1] == "%":
+            out.append("%")
+            i += 2
+            continue
+        if c == "%":
+            break
+        out.append(c)
+        i += 1
+    return "".join(out).strip()
+
+
+def parse_crontab(path, has_user, source, problems):
+    jobs = []
+    try:
+        mtime = iso(int(os.stat(path).st_mtime))
+        with open(path, errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError as e:
+        problems.append("could not read %s (%s)" % (source, type(e).__name__))
+        return jobs
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or ENV_LINE.match(line):
+            continue
+        parts = line.split()
+        if parts[0] in SPECIAL:
+            sched, rest = parts[0], parts[1:]
+        else:
+            if len(parts) < 6:
+                continue
+            sched, rest = " ".join(parts[:5]), parts[5:]
+        if has_user:
+            if not rest:
+                continue
+            user, rest = rest[0], rest[1:]
+        else:
+            user = os.path.basename(path)
+        # keep the original spacing of the command: cut it out of the raw line
+        if not rest:
+            continue
+        idx = raw.find(rest[0], raw.find(user) + len(user) if has_user else len(sched))
+        command = raw[idx:].strip() if idx >= 0 else " ".join(rest)
+        jobs.append({"kind": "cron", "source": source, "source_mtime": mtime, "user": user, "schedule": sched,
+                     "command": command, "logged": logged_form(command)})
+    return jobs
+
+
+def cron_jobs(problems):
+    jobs = []
+    if os.path.exists("/etc/crontab"):
+        jobs += parse_crontab("/etc/crontab", True, "/etc/crontab", problems)
+    try:
+        names = sorted(os.listdir("/etc/cron.d"))
+    except OSError:
+        names = []
+    for n in names:
+        p = os.path.join("/etc/cron.d", n)
+        if NAME_OK.match(n) and os.path.isfile(p):
+            jobs += parse_crontab(p, True, p, problems)
+    spool = "/var/spool/cron/crontabs"
+    try:
+        users = sorted(os.listdir(spool))
+    except OSError:
+        users = []
+    for u in users:
+        p = os.path.join(spool, u)
+        if os.path.isfile(p):
+            jobs += parse_crontab(p, False, "crontab:" + u, problems)
+    # scripts run by run-parts lines
+    extra = []
+    for j in jobs:
+        m = RUN_PARTS.search(j["command"])
+        if not m:
+            continue
+        d = m.group(1)
+        try:
+            scripts = sorted(os.listdir(d))
+        except OSError:
+            scripts = []
+        for s in scripts:
+            p = os.path.join(d, s)
+            if NAME_OK.match(s) and os.path.isfile(p) and os.access(p, os.X_OK):
+                extra.append({"kind": "run-parts", "source": d, "source_mtime": iso(int(os.stat(p).st_mtime)),
+                              "user": j["user"], "schedule": j["schedule"],
+                              "command": p, "logged": None, "parent_logged": j["logged"], "name": s})
+    return jobs + extra
+
+
+# --------------------------------------------------------------------------- journal
+def update_starts(state, problems):
+    """Fold new 'CMD (...)' lines from cron's journal into state['starts']."""
+    starts = state.setdefault("starts", {})
+    cmd = ["journalctl", "-u", "cron.service", "-o", "json", "--no-pager",
+           "--output-fields=MESSAGE,__REALTIME_TIMESTAMP"]
+    cursor = state.get("cursor")
+    if cursor:
+        cmd += ["--after-cursor", cursor]
+    try:
+        rc, out, err = run(cmd, timeout=120)
+    except Exception as e:      # noqa - becomes a problem line, never silence
+        problems.append("journal not readable (%s)" % type(e).__name__)
+        return
+    if rc != 0 and cursor:
+        # the cursor no longer exists (journal vacuumed or rotated away): start over from what is there
+        state.pop("cursor", None)
+        try:
+            rc, out, err = run(cmd[:-2], timeout=120)
+        except Exception as e:  # noqa
+            problems.append("journal not readable (%s)" % type(e).__name__)
+            return
+    if rc != 0:
+        problems.append("journalctl exit %d: %s" % (rc, err.strip()[:160]))
+        return
+    first = None
+    for line in out.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        msg = e.get("MESSAGE")
+        if isinstance(msg, list):       # journald gives non-UTF-8 messages as byte arrays
+            try:
+                msg = bytes(msg).decode("utf-8", "replace")
+            except (TypeError, ValueError):
+                continue
+        ts = int(int(e.get("__REALTIME_TIMESTAMP", "0")) / 1_000_000)
+        if first is None:
+            first = ts
+        if e.get("__CURSOR"):
+            state["cursor"] = e["__CURSOR"]
+        m = CMD_RE.match(msg or "")
+        if not m:
+            continue
+        k = m.group("user") + "\0" + m.group("cmd").strip()
+        s = starts.setdefault(k, {"first": ts, "last": 0, "count": 0})
+        if ts > s["last"]:
+            s["last"] = ts
+        s["count"] += 1
+    if first and not state.get("journal_from"):
+        state["journal_from"] = first
+    cut = now_ts() - FORGET_AFTER
+    for k in [k for k, v in starts.items() if v.get("last", 0) < cut]:
+        del starts[k]
+
+
+# --------------------------------------------------------------------------- timers
+def show(units, props):
+    """systemctl show for many units -> list of dicts (unix timestamps)."""
+    if not units:
+        return []
+    rc, out, _ = run(["systemctl", "show", "--timestamp=unix", "-p", ",".join(props)] + units, timeout=60)
+    blocks, cur = [], {}
+    for line in out.splitlines():
+        if not line.strip():
+            if cur:
+                blocks.append(cur)
+                cur = {}
+            continue
+        k, _, v = line.partition("=")
+        cur[k] = v
+    if cur:
+        blocks.append(cur)
+    return blocks
+
+
+def unix_of(v):
+    v = (v or "").strip()
+    if v.startswith("@"):
+        try:
+            n = int(v[1:])
+            return n or None
+        except ValueError:
+            return None
+    if v.isdigit():                         # microseconds (LastTriggerUSec etc. without --timestamp)
+        n = int(v)
+        return int(n / 1_000_000) if n else None
+    return None
+
+
+def timer_jobs(problems):
+    try:
+        rc, out, err = run(["systemctl", "list-units", "--type=timer", "--all", "--plain", "--no-legend", "--no-pager"])
+    except Exception as e:      # noqa
+        problems.append("systemctl not readable (%s)" % type(e).__name__)
+        return []
+    units = {l.split()[0] for l in out.splitlines() if l.split() and l.split()[0].endswith(".timer")}
+    # a disabled timer is not loaded, so list-units misses it: add the unit files too
+    try:
+        rc, out, _ = run(["systemctl", "list-unit-files", "--type=timer", "--plain", "--no-legend", "--no-pager"])
+        units |= {l.split()[0] for l in out.splitlines() if l.split() and l.split()[0].endswith(".timer")
+                  and "@" not in l.split()[0]}
+    except Exception as e:      # noqa
+        problems.append("systemctl list-unit-files failed (%s)" % type(e).__name__)
+    units = sorted(units)
+    timers = show(units, ["Id", "Unit", "TimersCalendar", "TimersMonotonic", "LastTriggerUSec",
+                          "NextElapseUSecRealtime", "ActiveState", "UnitFileState", "LoadState"])
+    services = {b.get("Id"): b for b in show(sorted({t.get("Unit") for t in timers if t.get("Unit")}),
+                                             ["Id", "Result", "ExecMainStatus", "ExecMainStartTimestamp",
+                                              "ExecMainExitTimestamp", "ActiveState", "LoadState"])}
+    jobs = []
+    for t in timers:
+        if t.get("LoadState") == "not-found":
+            continue
+        svc = services.get(t.get("Unit"), {})
+        cal = re.findall(r"OnCalendar=([^;]+?)\s*;", t.get("TimersCalendar", ""))
+        mono = re.findall(r"(On\w+Sec)=([^;]+?)\s*;", t.get("TimersMonotonic", ""))
+        jobs.append({
+            "kind": "timer", "source": t.get("Id"), "unit": t.get("Id"), "service": t.get("Unit"),
+            "schedule": "; ".join(cal) or "; ".join("%s=%s" % m for m in mono) or "",
+            "command": t.get("Unit") or "", "user": "root",
+            "active": t.get("ActiveState"), "enabled": t.get("UnitFileState"),
+            "last_trigger": iso(unix_of(t.get("LastTriggerUSec"))),
+            "next_run": iso(unix_of(t.get("NextElapseUSecRealtime"))),
+            "service_loaded": svc.get("LoadState"),
+            "service_active": svc.get("ActiveState"),
+            "result": svc.get("Result"),
+            "exit_status": svc.get("ExecMainStatus"),
+            "service_started": iso(unix_of(svc.get("ExecMainStartTimestamp"))),
+            "service_exited": iso(unix_of(svc.get("ExecMainExitTimestamp"))),
+        })
+    return jobs
+
+
+# --------------------------------------------------------------------------- result rules
+TS_PATTERNS = [
+    (re.compile(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2}| UTC)?"), None),
+]
+
+
+def line_time(line):
+    m = TS_PATTERNS[0][0].search(line[:80])
+    if not m:
+        return None
+    try:
+        dt = datetime.strptime(m.group(1) + " " + m.group(2), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    tz = (m.group(3) or "").strip()
+    if tz in ("", "Z", "UTC"):
+        return int(dt.replace(tzinfo=timezone.utc).timestamp())
+    sign = 1 if tz[0] == "+" else -1
+    hh, mm = int(tz[1:3]), int(tz[-2:])
+    return int(dt.replace(tzinfo=timezone.utc).timestamp()) - sign * (hh * 3600 + mm * 60)
+
+
+def tail(path, nbytes=TAIL_BYTES):
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        f.seek(max(0, size - nbytes))
+        data = f.read()
+    return data.decode("utf-8", "replace").splitlines()
+
+
+def evaluate_rules(problems):
+    rules = read_json(RULES, None)
+    if rules is None:
+        return {}, False
+    out = {}
+    for r in (rules.get("rules") or [])[:500]:
+        rid, path = str(r.get("id", ""))[:80], r.get("log")
+        if not rid or not isinstance(path, str):
+            continue
+        res = {"verdict": "none"}
+        try:
+            st = os.stat(path)
+            res["log_mtime"] = iso(int(st.st_mtime))
+            res["log_size"] = st.st_size
+        except OSError:
+            res["verdict"] = "no-log"
+            out[rid] = res
+            continue
+        try:
+            ok_rx = re.compile(r["ok"]) if r.get("ok") else None
+            fail_rx = re.compile(r["fail"]) if r.get("fail") else None
+            warn_rx = re.compile(r["warn"]) if r.get("warn") else None
+        except (re.error, TypeError) as e:
+            problems.append("rule %s does not compile (%s)" % (rid, e))
+            res["verdict"] = "bad-rule"
+            out[rid] = res
+            continue
+        if not ok_rx and not fail_rx and not warn_rx:
+            res["verdict"] = "written"          # freshness-only rule: the log's mtime is the result
+            out[rid] = res
+            continue
+        candidates = [path] + ([path + ".1"] if r.get("rotated", True) else [])
+        for p in candidates:
+            try:
+                lines = tail(p)
+            except OSError:
+                continue
+            for line in reversed(lines):
+                if fail_rx and fail_rx.search(line):
+                    res["verdict"] = "fail"
+                elif warn_rx and warn_rx.search(line):
+                    res["verdict"] = "warn"
+                elif ok_rx and ok_rx.search(line):
+                    res["verdict"] = "ok"
+                else:
+                    continue
+                res["line_time"] = iso(line_time(line))
+                res["from"] = "rotated" if p != path else "current"
+                break
+            if res["verdict"] != "none":
+                break
+        if res["verdict"] == "none" and not ok_rx:
+            res["verdict"] = "clean"            # a fail-only rule: no failure line on record
+        out[rid] = res
+    return out, True
+
+
+# --------------------------------------------------------------------------- main
+def box_tz():
+    try:
+        rc, out, _ = run(["timedatectl", "show", "-p", "Timezone", "--value"], timeout=20)
+        if rc == 0 and out.strip():
+            return out.strip()
+    except Exception:           # noqa
+        pass
+    try:
+        return open("/etc/timezone").read().strip() or "UTC"
+    except OSError:
+        return "UTC"
+
+
+def collect(state):
+    problems = []
+    jobs = cron_jobs(problems)
+    update_starts(state, problems)
+    starts = state.get("starts", {})
+    for j in jobs:
+        key_cmd = j["logged"] if j["kind"] == "cron" else j.get("parent_logged")
+        s = starts.get(j["user"] + "\0" + (key_cmd or ""))
+        j["last_start"] = iso(s["last"]) if s else None
+        j["starts_seen"] = s["count"] if s else 0
+    jobs += timer_jobs(problems)
+    results, have_rules = evaluate_rules(problems)
+    for j in jobs:
+        j["command"] = redact(j.get("command") or "")
+        j.pop("logged", None)
+        j.pop("parent_logged", None)
+    return {
+        "schema": 1,
+        "host": socket.getfqdn() or socket.gethostname(),
+        "hostname": socket.gethostname(),
+        "tz": box_tz(),
+        "generated_at": iso(now_ts()),
+        "exporter": VERSION,
+        "journal_from": iso(state.get("journal_from")),
+        "jobs": jobs,
+        "results": results,
+        "rules_file": have_rules,
+        "problems": problems,
+    }
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["--serve"]:
+        # The pull key's forced command. Ignore whatever the client asked for
+        # (SSH_ORIGINAL_COMMAND): print the last snapshot and nothing else.
+        try:
+            with open(SNAPSHOT) as f:
+                sys.stdout.write(f.read())
+        except OSError:
+            sys.stdout.write(json.dumps({"schema": 1, "error": "no snapshot yet", "host": socket.gethostname()}))
+        return 0
+    if args and args != ["--print"]:
+        print(__doc__)
+        return 2
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    os.chmod(STATE_DIR, 0o700)
+    with open(LOCK, "w") as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            log("estate-checks-export skipped: the previous run is still going")
+            return 0
+        state = read_json(STATE, {})
+        snap = collect(state)
+        if args == ["--print"]:
+            print(json.dumps(snap, indent=1, sort_keys=True))
+            return 0
+        write_json(STATE, state)
+        write_json(SNAPSHOT, snap)
+        # Log once per change, not every 5 minutes: jobs, rule verdicts and problems.
+        summary = "%d jobs, %d timers, %d results (%s), %d problem(s)%s" % (
+            sum(1 for j in snap["jobs"] if j["kind"] != "timer"),
+            sum(1 for j in snap["jobs"] if j["kind"] == "timer"),
+            len(snap["results"]),
+            ", ".join("%s %d" % (v, n) for v, n in sorted(
+                {v: sum(1 for r in snap["results"].values() if r["verdict"] == v)
+                 for v in {r["verdict"] for r in snap["results"].values()}}.items())) or "-",
+            len(snap["problems"]),
+            (": " + "; ".join(snap["problems"])[:300]) if snap["problems"] else "")
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if summary != state.get("_last_summary") or today != state.get("_last_day"):
+            log(("estate-checks-export PROBLEM " if snap["problems"] else "estate-checks-export ok ") + summary)
+            state["_last_summary"], state["_last_day"] = summary, today
+            write_json(STATE, state)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:      # noqa - one line a reader can act on, then a non-zero exit
+        log("estate-checks-export FAILED: %s: %s" % (type(e).__name__, str(e)[:300]))
+        raise

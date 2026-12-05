@@ -1,0 +1,11 @@
+# estate-checks (5 Dec 2026). 3-year retention rule: weekly x 157.
+/var/log/estate-checks-export.log {
+    weekly
+    rotate 157
+    compress
+    delaycompress
+    missingok
+    notifempty
+    su root syslog
+    create 0640 root adm
+}

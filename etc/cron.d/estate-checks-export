@@ -1,0 +1,3 @@
+# estate-checks-export: this box's scheduled jobs and results, pulled by ropo.uk for /dashboard/checks.
+# Read-only. Source: dashboard repo (branch dashboard), estate-checks/. Installed 5 Dec 2026.
+*/5 * * * * root /usr/bin/timeout 240 /usr/local/sbin/estate-checks-export >> /var/log/estate-checks-export.log 2>&1
