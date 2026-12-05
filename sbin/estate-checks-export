@@ -12,6 +12,9 @@ WHAT IT COLLECTS (read-only)
   * every systemd timer: its calendar, last trigger, next run, and its service's last result
   * when each cron job last STARTED, from cron's own lines in the journal. They are kept in
     a state file, so the record outlives the journal (FFC keeps only 7 days)
+  * every Let's Encrypt certificate certbot manages (lineage, names, validity, how it is
+    validated and which profile): the public certificate only, never a key. ropo.uk's
+    6-hourly cert-renewal-check uses the names to check every box's live certificates
   * the result rules in /etc/estate-checks/rules.json: for each rule, whether the job's
     log says ok or failed, and when. Only the VERDICT leaves the box, never the log text:
     FFC holds patient data, and a log line could carry some.
@@ -42,7 +45,7 @@ from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
 
-VERSION = "2026-12-05.3"
+VERSION = "2026-12-05.4"
 STATE_DIR = "/var/lib/estate-checks"
 SNAPSHOT = os.path.join(STATE_DIR, "snapshot.json")
 STATE = os.path.join(STATE_DIR, "starts.json")
@@ -447,6 +450,45 @@ def box_tz():
         return "UTC"
 
 
+LE_RENEWAL = "/etc/letsencrypt/renewal"
+LE_LIVE = "/etc/letsencrypt/live"
+CERT_TIME = "%b %d %H:%M:%S %Y %Z"
+
+
+def certs(problems):
+    """Every certbot lineage: names, validity and how it renews. Reads cert.pem (public) and
+    four keys of the renewal .conf, never a private key or a credentials file."""
+    out = []
+    try:
+        confs = sorted(f for f in os.listdir(LE_RENEWAL) if f.endswith(".conf"))
+    except OSError:
+        return out
+    for f in confs[:200]:
+        lineage = f[:-5]
+        item = {"lineage": lineage, "names": [], "not_before": None, "not_after": None}
+        try:
+            for line in open(os.path.join(LE_RENEWAL, f), errors="replace"):
+                k, _, v = line.partition("=")
+                k = k.strip()
+                if k in ("authenticator", "installer", "preferred_profile", "key_type"):
+                    item[k] = v.strip()[:40]
+        except OSError:
+            pass
+        try:
+            rc, txt, _ = run(["openssl", "x509", "-in", os.path.join(LE_LIVE, lineage, "cert.pem"), "-noout",
+                              "-startdate", "-enddate", "-ext", "subjectAltName"], timeout=20)
+            mb, ma = re.search(r"notBefore=(.+)", txt), re.search(r"notAfter=(.+)", txt)
+            if rc != 0 or not (mb and ma):
+                raise ValueError("openssl rc %s" % rc)
+            item["not_before"] = iso(int(datetime.strptime(mb.group(1).strip(), CERT_TIME).replace(tzinfo=timezone.utc).timestamp()))
+            item["not_after"] = iso(int(datetime.strptime(ma.group(1).strip(), CERT_TIME).replace(tzinfo=timezone.utc).timestamp()))
+            item["names"] = re.findall(r"DNS:([A-Za-z0-9.-]+)", txt)[:100]
+        except Exception as e:      # noqa - one unreadable lineage must not hide the rest
+            problems.append("certificate %s could not be read (%s)" % (lineage, type(e).__name__))
+        out.append(item)
+    return out
+
+
 def collect(state):
     problems = []
     jobs = cron_jobs(problems)
@@ -474,6 +516,7 @@ def collect(state):
         "jobs": jobs,
         "results": results,
         "rules_file": have_rules,
+        "certs": certs(problems),
         "problems": problems,
     }
 
