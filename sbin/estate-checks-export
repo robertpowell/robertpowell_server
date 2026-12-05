@@ -42,7 +42,7 @@ from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
 
-VERSION = "2026-12-05.2"
+VERSION = "2026-12-05.3"
 STATE_DIR = "/var/lib/estate-checks"
 SNAPSHOT = os.path.join(STATE_DIR, "snapshot.json")
 STATE = os.path.join(STATE_DIR, "starts.json")
@@ -58,11 +58,17 @@ TAIL_BYTES = 512 * 1024
 FORGET_AFTER = 400 * 86400                          # drop start records not seen for 400 days
 
 SECRET_PATTERNS = [
-    (re.compile(r"(?i)\b([A-Z0-9_]*(?:PASS|PASSWORD|PASSWD|TOKEN|SECRET|APIKEY|API_KEY|AUTH|KEY)[A-Z0-9_]*)=(\"[^\"]*\"|'[^']*'|\S+)"), r"\1=<redacted>"),
+    (re.compile(r"(?i)\b([A-Z0-9_]*(?:PASS|PASSWORD|PASSWD|PWD|TOKEN|SECRET|APIKEY|API_KEY|AUTH|KEY|CREDENTIALS?)[A-Z0-9_]*)=(\"[^\"]*\"|'[^']*'|\S+)"), r"\1=<redacted>"),
     (re.compile(r"(?i)(--?(?:password|passwd|pass|token|secret|api-?key|auth)[= ])(\"[^\"]*\"|'[^']*'|\S+)"), r"\1<redacted>"),
     (re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), r"\1<redacted>@"),
     (re.compile(r"(\bmysql\w*\b[^|;&]*?\s-p)(?=\S)\S+"), r"\1<redacted>"),   # mysql -pSECRET
     (re.compile(r"(?i)(authorization:\s*(?:bearer|basic)\s+)\S+"), r"\1<redacted>"),
+    # any HTTP header handed to curl/wget (-H / --header): keep the name, drop the value
+    (re.compile(r"(?i)((?:-H|--header)[= ]\s*[\"']?[A-Za-z0-9-]+:\s*)([^\"'\s]+(?:\s+[^\"'\s-][^\"'\s]*)*)"), r"\1<redacted>"),
+    # URL query values: ?a=1&b=2 keeps the names only
+    (re.compile(r"([?&][A-Za-z0-9_.-]+=)[^&\s\"']+"), r"\1<redacted>"),
+    # a bare opaque token (32+ chars, no path or dot): an inline key with no telling name
+    (re.compile(r"(?<![A-Za-z0-9_/.=-])[A-Za-z0-9_+=-]{32,}(?![A-Za-z0-9_/.])"), "<redacted>"),
 ]
 
 
