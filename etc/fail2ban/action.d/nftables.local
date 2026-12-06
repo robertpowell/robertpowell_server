@@ -1,0 +1,26 @@
+# nftables.local - bans and unbans go through a queue and are applied in batches (ROP-376,
+# 6 Dec 2026). Shared file: edit in the fail2ban-common repo, never on a box.
+#
+# The packaged action runs one `nft` command per address. Each command reads the whole
+# firewall first (the country filter's ~46,000 ranges, about half a second), so restoring
+# thousands of saved bans after a reboot took 40 minutes and fail2ban answered nothing
+# meanwhile. nft-queue.sh appends the address to a queue and returns at once; a short-lived
+# worker applies everything queued with one `nft -f`. The sets, the table and the rules are
+# exactly the packaged ones, so `nft list table inet f2b-table` reads as before.
+#
+# Before fail2ban empties or removes a set, the queue is applied first, so a ban queued a
+# moment earlier can never land after the flush.
+
+[Definition]
+
+_nft_queue = /bin/sh /etc/fail2ban/nft-queue.sh
+
+actionban = %(_nft_queue)s add <table_family> <table> <addr_set> <ip>
+
+actionunban = %(_nft_queue)s delete <table_family> <table> <addr_set> <ip>
+
+actionflush = %(_nft_queue)s flush
+              %(known/actionflush)s
+
+actionstop = %(_nft_queue)s flush
+             %(known/actionstop)s

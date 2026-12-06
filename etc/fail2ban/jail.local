@@ -26,6 +26,10 @@ banaction = nftables
 banaction_allports = nftables[type=allports]
 action = %(action_)s
 allowipv6 = auto
+# ignorecommand goes through ignore-cached.sh (ROP-376, 6 Dec 2026): an address the
+# Googlebot check has answered "not Googlebot" for is remembered for 30 days, because
+# fail2ban repeats the check for every saved ban each time a jail starts (0.15-0.3 s each,
+# 12 minutes for 2,900 bans). "Is Googlebot" and errors are never remembered.
 # Minimal fallback only. The real list is generated into jail.d/zz-ignoreip.local
 # (f2b-update-ignoreip on ropo.uk/.net, ffc-update-monitor-ips on FFC) and wins.
 ignoreip = 127.0.0.1/8 ::1
@@ -67,7 +71,7 @@ logpath = /var/log/apache2/*access.log
 maxretry = 1
 findtime = 1d
 bantime = 30d
-ignorecommand = %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
+ignorecommand = /bin/sh %(fail2ban_confpath)s/ignore-cached.sh <ip> %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
 ignorecache = key="<ip>", max-count=500, max-time=1d
 
 [apache-badbots]
@@ -90,7 +94,7 @@ logpath = /var/log/apache2/mta-sts*access.log
 maxretry = 1
 findtime = 1d
 bantime = 30d
-ignorecommand = %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
+ignorecommand = /bin/sh %(fail2ban_confpath)s/ignore-cached.sh <ip> %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
 ignorecache = key="<ip>", max-count=500, max-time=1d
 
 # ---- web: repeated errors ------------------------------------------------------------------
@@ -104,7 +108,7 @@ logpath = /var/log/apache2/access.log
 maxretry = 5
 findtime = 1d
 bantime = 30d
-ignorecommand = %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
+ignorecommand = /bin/sh %(fail2ban_confpath)s/ignore-cached.sh <ip> %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
 ignorecache = key="<ip>", max-count=500, max-time=1d
 
 [apache-403]
@@ -119,7 +123,7 @@ logpath = /var/log/apache2/*access.log
 maxretry = 20
 findtime = 1d
 bantime = 1d
-ignorecommand = %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
+ignorecommand = /bin/sh %(fail2ban_confpath)s/ignore-cached.sh <ip> %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip> 10
 ignorecache = key="<ip>", max-count=500, max-time=1d
 
 # ---- web: error.log -------------------------------------------------------------------------
