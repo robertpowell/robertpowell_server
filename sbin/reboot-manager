@@ -12,7 +12,8 @@ A port of FFC's ffc-reboot-manager (FFC-20) to ropo.uk and robertpowell.net (RoP
                              runs replaced libraries, send a Pushover saying what and why, then reboot.
   reboot-manager post-boot   root cron @reboot. Waits for services to settle, runs the health
                              checks and sends "rebooted OK" (or what failed). Also reports
-                             reboots nobody scheduled.
+                             reboots nobody scheduled. fail2ban gets up to 15 minutes to finish
+                             restoring its saved bans before it counts as a problem.
   reboot-manager check       print the health checks now (no Pushover, no reboot).
   --dry-run                  on auto/post-boot: print the message instead of sending or rebooting.
 
@@ -41,6 +42,13 @@ LAST_AUTO = f"{STATE_DIR}/last-auto-reboot"
 REBOOT_FLAG = "/var/run/reboot-required"
 REBOOT_PKGS = "/var/run/reboot-required.pkgs"
 SETTLE_SECONDS = 120
+# 8 Dec 2026: fail2ban answers nothing while it restores its saved bans at start (7,269 bans,
+# 5 min 53 s on robertpowell.net that morning; 39 min on 3 Dec before the slow-start fix), so
+# one look 120 s after boot reported a healthy box as "fail2ban 0 jails". post-boot now asks
+# again every F2B_POLL_SECONDS until the jails are there, and only calls it a problem after
+# F2B_WAIT_SECONDS. `check` still asks once.
+F2B_WAIT_SECONDS = 900
+F2B_POLL_SECONDS = 15
 HUNG_SECONDS = 300   # a planned reboot that takes longer than this to start again is reported as hung
 # Services needrestart lists but will not restart itself (its built-in deny list covers ^dbus and
 # ^network*, and it cannot restart unattended-upgrades mid-upgrade) and that ARE safe to restart
@@ -183,8 +191,45 @@ def auto(dry=False):
     return 0
 
 
-def checks():
-    """(passed, failed) lists of short strings."""
+def jail_count():
+    """Number of fail2ban jails, or None when fail2ban gives no answer (stopped, or still
+    restoring bans: the client then hangs until sh() times out)."""
+    rc, out = sh(["fail2ban-client", "status"])
+    m = re.search(r"Number of jail:\s*(\d+)", out)
+    return int(m.group(1)) if m else None
+
+
+def since_boot():
+    try:
+        return float(open("/proc/uptime").read().split()[0])
+    except (OSError, ValueError):
+        return 0.0
+
+
+def mins_txt(seconds):
+    m = max(1, round(seconds / 60))
+    return f"{m} min"
+
+
+def fail2ban_check(wait=0):
+    """(passed?, text). With wait > 0 keep asking for up to that many seconds."""
+    want, start, waited = C["min_jails"], time.time(), False
+    while True:
+        j = jail_count()
+        if j is not None and j >= want:
+            return True, f"fail2ban {j} jails" + (f" (ready {mins_txt(since_boot())} after boot)" if waited else "")
+        if time.time() - start >= wait:
+            break
+        waited = True
+        time.sleep(F2B_POLL_SECONDS)
+    after = f" after waiting {mins_txt(time.time() - start)}" if waited else ""
+    if j is None:
+        return False, f"fail2ban not answering{after} (stopped, or still restoring bans)"
+    return False, f"fail2ban {j} jails, expected {want}{after}"
+
+
+def checks(f2b_wait=0):
+    """(passed, failed) lists of short strings. f2b_wait: seconds fail2ban may take to be ready."""
     ok, bad = [], []
     for s in C["services"]:
         rc, out = sh(["systemctl", "is-active", s])
@@ -199,10 +244,8 @@ def checks():
     rc, out = sh(["nft", "list", "tables"])
     for t in C["nft_tables"]:
         (ok if t in out else bad).append(f"nft {t}" if t in out else f"nft {t} MISSING")
-    rc, out = sh(["fail2ban-client", "status"])
-    m = re.search(r"Number of jail:\s*(\d+)", out)
-    j = int(m.group(1)) if m else 0
-    (ok if j >= C["min_jails"] else bad).append(f"fail2ban {j} jails")
+    f2b_ok, f2b_txt = fail2ban_check(f2b_wait)
+    (ok if f2b_ok else bad).append(f2b_txt)
     for u in C["urls"]:
         cmd = ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "15"]
         if C.get("url_header_cmd"):            # e.g. ropo.uk's signed self-test header (time-based)
@@ -239,7 +282,7 @@ def post_boot(dry=False):
     except (OSError, ValueError):
         pend = None
     rc, booted = sh(["uptime", "-s"])
-    ok, bad = checks()
+    ok, bad = checks(0 if dry else F2B_WAIT_SECONDS)
     running = os.uname().release
     hung = False
     if pend:
