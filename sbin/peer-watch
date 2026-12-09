@@ -65,7 +65,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-VERSION = "2026-12-09.3"
+VERSION = "2026-12-09.4"
 CONF = os.environ.get("PEER_WATCH_CONF", "/etc/peer-watch.json")
 STATE_DIR = os.environ.get("PEER_WATCH_STATE_DIR", "/var/lib/peer-watch")
 STATE = os.path.join(STATE_DIR, "state.json")
@@ -75,6 +75,8 @@ ACTIONS = ("power_off", "power_on", "power_cycle", "shutdown", "restart")
 DO_CHECK_EVERY = timedelta(minutes=15)
 STALE_GAP = timedelta(minutes=10)     # a longer gap between runs (this box was down) resets the clocks
 HEARTBEAT = timedelta(hours=1)
+PARTIAL_AFTER = timedelta(minutes=30)  # v.4 (ROP-394): a path (one address, or Tailscale ping) failing this long
+                                       # while the box still answers on another = "partly reachable"
 
 
 def now():
@@ -280,6 +282,16 @@ def sender_for(c, target, view):
     return c["self"]
 
 
+def missing_paths(box, p, tcp):
+    """The paths to a box that did not answer: each public address that refused 443, and Tailscale
+    ping if it was tried and failed. A box is only 'up' if ONE path answers, so without this a whole
+    address family can fail unnoticed (ROP-394: FFC's IPv4 was dropped by both other boxes)."""
+    out = [("IPv6 " if ":" in a else "IPv4 ") + a for a in box.get("public", []) if a not in tcp]
+    if box.get("tailscale") and p.get("tsping_at") and not p.get("tsping"):
+        out.append("Tailscale ping")
+    return out
+
+
 def cmd_run(dry):
     c = load_conf()
     me = c["self"]
@@ -307,7 +319,8 @@ def cmd_run(dry):
         up = bool(tcp) or tsp
         view[b] = {"up": up}
         p.update({"name": box["name"], "checked": iso(t), "tcp443": tcp,
-                  "ts_online": online.get(box.get("tailscale"))})
+                  "ts_online": online.get(box.get("tailscale")),
+                  "missing": missing_paths(box, p, tcp)})
         if up:
             p["last_ok"] = iso(t)
         need_do = (not up) or parse(p.get("do_checked")) is None or t - parse(p["do_checked"]) >= DO_CHECK_EVERY
@@ -334,6 +347,17 @@ def cmd_run(dry):
         if gap:                                  # this box was down/not running: don't count that time
             p.pop("down_since", None)
             p["alerted"] = p["i_alerted"] = False
+        # v.4: partly reachable = up, but some path has failed for PARTIAL_AFTER (not during a quiet)
+        quieted = parse((st.get("quiet") or {}).get(b))
+        quieted = bool(quieted and t < quieted)
+        if v["up"] and not p["missing"]:
+            p["partial_since"] = p["partial"] = None
+        elif v["up"] and not gap and not quieted:
+            p["partial_since"] = p.get("partial_since") or iso(t)
+            if t - parse(p["partial_since"]) >= PARTIAL_AFTER:
+                p["partial"] = p["missing"]
+        elif v["up"]:
+            p["partial_since"] = None            # a gap or a quiet: start the 30 min again afterwards
         if v["up"]:
             if p.get("down_since"):
                 mins = int((t - parse(p["down_since"])).total_seconds() // 60)
@@ -382,10 +406,32 @@ def cmd_run(dry):
                 log(f"{name} down {mins} min and DigitalOcean says active: starting restart (power off + on)")
                 launch_action(b, "restart", f"auto ({c['boxes'][me]['name']})", dry)
 
-    if t - (parse(st.get("heartbeat")) or datetime.min.replace(tzinfo=timezone.utc)) >= HEARTBEAT:
+    # The status line: hourly, and at once whenever the set of problems changes. "WARNING:" while any
+    # peer is past its DOWN-alert time or partly reachable, else "ok:". The checks page keys on the
+    # newest of these lines, so it stays amber exactly as long as the problem does (v.4).
+    problems, key = [], []
+    for b, v in view.items():
+        p = peers[b]
+        if not v["up"] and p.get("alerted"):
+            problems.append(f"{p['name']} DOWN since {uk(parse(p['down_since']))} UK")
+            key.append([b, "down"])
+        elif v["up"] and p.get("partial"):
+            fine = [x for x in (["IPv4", "IPv6"] + (["Tailscale"] if c["boxes"][b].get("tailscale") else []))
+                    if not any(m.startswith(x) for m in p["partial"])]
+            problems.append(f"{p['name']} partly reachable from {c['boxes'][me]['name']} since "
+                            f"{uk(parse(p['partial_since']))} UK: not answering on {', '.join(p['partial'])}"
+                            + (f" ({' and '.join(fine)} fine)" if fine else ""))
+            key.append([b, p["partial"]])
+    changed = key != st.get("status_key", [])
+    if changed or t - (parse(st.get("heartbeat")) or datetime.min.replace(tzinfo=timezone.utc)) >= HEARTBEAT:
         st["heartbeat"] = iso(t)
-        parts = [f"{peers[b]['name']} {'up' if v['up'] else 'DOWN'}" for b, v in view.items()]
-        log(f"ok: {', '.join(parts)} (peer-watch {VERSION}, auto_restart={'on' if c['auto_restart'] else 'off'})")
+        st["status_key"] = key
+        tail = f"(peer-watch {VERSION}, auto_restart={'on' if c['auto_restart'] else 'off'})"
+        if problems:
+            log(f"WARNING: {'; '.join(problems)} {tail}")
+        else:
+            parts = [f"{peers[b]['name']} {'up' if v['up'] else 'DOWN'}" for b, v in view.items()]
+            log(f"ok: {', '.join(parts)}{' - every path answers again' if changed else ''} {tail}")
 
     st["self"] = dict(self_info(), name=c["boxes"][me]["name"], version=VERSION)
     st["last_run"] = iso(t)
@@ -597,6 +643,10 @@ def cmd_status(as_json):
     print(f"{s.get('name')}: up since {uk(parse(s.get('boot')))} UK, kernel {s.get('kernel')}, last run {st.get('last_run')}")
     for b, p in (st.get("peers") or {}).items():
         state = "DOWN since " + uk(parse(p["down_since"])) + " UK" if p.get("down_since") else "up"
+        if not p.get("down_since") and p.get("partial"):
+            state = f"PARTLY reachable since {uk(parse(p['partial_since']))} UK (not on {', '.join(p['partial'])})"
+        elif not p.get("down_since") and p.get("missing"):
+            state += f" (not answering on {', '.join(p['missing'])} - counts after 30 min)"
         print(f"  {p.get('name')}: {state}; 443 {p.get('tcp443')}; tailscale ping {p.get('tsping')}; "
               f"tailscale online {p.get('ts_online')}; DigitalOcean {p.get('do_status')} ({p.get('do_checked')})")
     print(f"auto_restart={c['auto_restart']} actions_enabled={c['actions_enabled']}")
