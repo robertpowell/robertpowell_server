@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-05T20:01:24Z",
+ "generated": "2026-12-09T08:12:09Z",
  "box": "net",
  "rules": [
   {
@@ -37,6 +37,11 @@
    "id": "net-commit-alert",
    "log": "/var/log/commit-alert.log",
    "fail": "COMMIT FAILED|PUSH FAILED|REJECTED|pushover FAILED"
+  },
+  {
+   "id": "net-peer-watch",
+   "log": "/var/log/peer-watch.log",
+   "fail": "FAILED|Traceback"
   },
   {
    "id": "net-reboot-manager",

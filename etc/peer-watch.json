@@ -1,0 +1,45 @@
+{
+ "about": "peer-watch config (ROP-393). Same on every box except 'self' and pushover_env. Edit in /root/peer-watch-common on ropo.uk, never on the box.",
+ "self": "net",
+ "boxes": {
+  "ropo": {
+   "name": "ropo.uk",
+   "droplet_id": 114797657,
+   "tailscale": "100.92.250.125",
+   "public": [
+    "46.101.0.165",
+    "2a03:b0c0:1:e0:0:1:2a66:1001"
+   ]
+  },
+  "net": {
+   "name": "robertpowell.net",
+   "droplet_id": 278413157,
+   "tailscale": "100.124.97.95",
+   "public": [
+    "178.62.75.145",
+    "2a03:b0c0:1:e0:0:1:b4e7:8001"
+   ]
+  },
+  "ffc": {
+   "name": "fleetfootclinic.co.uk",
+   "droplet_id": 93423356,
+   "tailscale": "100.118.147.40",
+   "public": [
+    "139.59.187.32",
+    "2a03:b0c0:1:e0:0:1:2bd1:2001"
+   ]
+  }
+ },
+ "alert_order": [
+  "ropo",
+  "net",
+  "ffc"
+ ],
+ "alert_after_min": 10,
+ "restart_after_min": 15,
+ "restart_min_interval_h": 12,
+ "auto_restart": false,
+ "actions_enabled": false,
+ "do_token_env": "/etc/do-api.env",
+ "pushover_env": "/etc/reboot-manager-pushover.env"
+}

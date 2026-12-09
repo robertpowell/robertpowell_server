@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""peer-watch - the three droplets (ropo.uk, robertpowell.net, FFC) watch each other.
+
+ROP-393 (RoPo, 9 Dec 2026), after robertpowell.net's planned reboot hung for 90 minutes
+(ROP-392): the box shut down cleanly and the virtual machine never started again. Nothing
+inside a hung box can notice that, so the other two boxes watch it.
+
+Every 2 minutes (cron) each box probes the other two, using nothing that writes a log line on
+the target:
+  * a TCP connect to port 443 on each public address (closed straight away, no TLS, no request);
+  * `tailscale ping` (works below the tailnet policy, so it needs no grant) - only when 443
+    fails, or every 15 min: it makes the target's tailscaled log a line;
+  * Tailscale's control-plane "Online" flag;
+  * DigitalOcean's droplet status (asked only when a probe fails, or every 15 minutes).
+A box counts as UP if port 443 OR Tailscale answers.
+
+When a box has not answered for ALERT_AFTER minutes, ONE of the other boxes sends a priority
+Pushover: the first in `alert_order` that is not the down box itself (so normally ropo.uk; .net
+if ropo.uk is the one down). It sends "back up after N min" when the box answers again.
+If this box cannot reach DigitalOcean's API either, it may be the one that is cut off: it then
+judges nothing and sends nothing ("cannot judge").
+
+Automatic restart (power off, wait until off, power on; a power_cycle did NOT revive .net on
+9 Dec) is built but OFF: `"auto_restart": false` in /etc/peer-watch.json. It acts only when the
+box has been down RESTART_AFTER minutes, DigitalOcean says the droplet is "active" (never powers
+on a droplet someone switched off), this box is the alert sender, and the last restart of that
+droplet was more than restart_min_interval_h ago. Hand actions (`peer-watch action ...`) need
+`"actions_enabled": true` as well. Both switches are RoPo's decision (no-unguarded-destructive-
+code rule, 18 Nov 2026).
+
+Commands:
+  peer-watch run [--dry-run]            one cycle (cron)
+  peer-watch status                     the current view, human-readable
+  peer-watch status --json              the same as JSON (for the uptime page)
+  peer-watch quiet <box> <minutes>      no alert / restart for that box for a while (planned work)
+  peer-watch action <box> <power_off|power_on|power_cycle|shutdown|restart> --by WHO [--dry-run]
+
+--dry-run never sends a Pushover and never calls a DigitalOcean action; it prints them instead,
+and saves state only when PEER_WATCH_STATE_DIR points somewhere else (so a dry run can never
+mark a real outage as already alerted).
+
+Files: config /etc/peer-watch.json; state /var/lib/peer-watch/state.json; log
+/var/log/peer-watch.log; secrets (root 0600, read here, never printed) /etc/do-api.env and the
+Pushover env named in the config. Source: /root/peer-watch-common on ropo.uk.
+"""
+import fcntl
+import json
+import os
+import re
+import shlex
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+VERSION = "2026-12-09.2"
+CONF = os.environ.get("PEER_WATCH_CONF", "/etc/peer-watch.json")
+STATE_DIR = os.environ.get("PEER_WATCH_STATE_DIR", "/var/lib/peer-watch")
+STATE = os.path.join(STATE_DIR, "state.json")
+DO_API = os.environ.get("PEER_WATCH_DO_API", "https://api.digitalocean.com/v2")
+UK = ZoneInfo("Europe/London")
+ACTIONS = ("power_off", "power_on", "power_cycle", "shutdown", "restart")
+DO_CHECK_EVERY = timedelta(minutes=15)
+STALE_GAP = timedelta(minutes=10)     # a longer gap between runs (this box was down) resets the clocks
+HEARTBEAT = timedelta(hours=1)
+
+
+def now():
+    fake = os.environ.get("PEER_WATCH_NOW")          # tests only
+    return datetime.fromisoformat(fake) if fake else datetime.now(timezone.utc)
+
+
+def iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ") if t else None
+
+
+def parse(s):
+    return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if s else None
+
+
+def uk(t):
+    return t.astimezone(UK).strftime("%H:%M %d %b") if t else "?"
+
+
+def log(msg):
+    print(f"{now():%Y-%m-%d %H:%M:%SZ} {msg}", flush=True)
+
+
+def read_env(path):
+    """KEY=VALUE file -> dict. Values are never logged."""
+    out = {}
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip().strip("'\"")
+    return out
+
+
+def load_conf():
+    c = json.load(open(CONF))
+    for k in ("self", "boxes", "alert_order"):
+        if k not in c:
+            raise SystemExit(f"peer-watch FAILED: {CONF} has no '{k}'")
+    if c["self"] not in c["boxes"]:
+        raise SystemExit(f"peer-watch FAILED: self '{c['self']}' is not in boxes")
+    c.setdefault("alert_after_min", 10)
+    c.setdefault("restart_after_min", 15)
+    c.setdefault("restart_min_interval_h", 12)
+    c.setdefault("auto_restart", False)
+    c.setdefault("actions_enabled", False)
+    c.setdefault("do_token_env", "/etc/do-api.env")
+    c.setdefault("pushover_env", "/etc/reboot-manager-pushover.env")
+    return c
+
+
+def load_state():
+    try:
+        return json.load(open(STATE))
+    except (OSError, ValueError):
+        return {"peers": {}}
+
+
+def save_state(st):
+    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f, indent=1, sort_keys=True)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, STATE)
+
+
+# ---------------------------------------------------------------- probes (no log lines on target)
+
+def probe_tcp(addrs, port=443, timeout=5):
+    ok = []
+    for a in addrs:
+        try:
+            s = socket.create_connection((a, port), timeout=timeout)
+            s.close()
+            ok.append(a)
+        except OSError:
+            pass
+    return ok
+
+
+def probe_tsping(ip):
+    try:
+        p = subprocess.run(["tailscale", "ping", "-c", "1", "--timeout", "5s", ip],
+                           capture_output=True, text=True, timeout=10)
+        return p.returncode == 0 and "pong" in p.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def ts_online():
+    """{tailscale_ip: Online} from the control plane; {} if tailscale is unavailable."""
+    try:
+        p = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10)
+        d = json.loads(p.stdout)
+        return {ip: bool(peer.get("Online")) for peer in (d.get("Peer") or {}).values()
+                for ip in peer.get("TailscaleIPs", [])}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+
+
+# ---------------------------------------------------------------- DigitalOcean
+
+def do_call(c, method, path, body=None, timeout=20):
+    """-> (http_status or None, json). None = the API could not be reached at all."""
+    tok = read_env(c["do_token_env"]).get("DIGITALOCEAN_ACCESS_TOKEN", "")
+    req = urllib.request.Request(DO_API + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Authorization": "Bearer " + tok,
+                                          "Content-Type": "application/json",
+                                          "User-Agent": "peer-watch/" + VERSION})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.load(e)
+        except ValueError:
+            return e.code, {}
+    except (OSError, ValueError):
+        return None, {}
+
+
+def do_status(c, droplet_id):
+    """-> (reachable, status string). Retries once after 3 s (fail better: a blip is not a verdict)."""
+    for attempt in (1, 2):
+        code, d = do_call(c, "GET", f"/droplets/{int(droplet_id)}")
+        if code == 200:
+            return True, d.get("droplet", {}).get("status", "unknown")
+        if code == 429 or code is None or code >= 500:
+            if attempt == 1:
+                time.sleep(3)
+                continue
+            return code is not None, f"unknown (HTTP {code})" if code else "unknown (API unreachable)"
+        return True, f"unknown (HTTP {code})"
+    return False, "unknown"
+
+
+# ---------------------------------------------------------------- Pushover
+
+def pushover(c, title, message, priority=0, dry=False):
+    if dry:
+        print(f"--- PUSHOVER (dry run, priority {priority})\n{title}\n{message}\n---", flush=True)
+        return True
+    for attempt in (1, 2):
+        try:
+            cr = read_env(c["pushover_env"])
+            data = urllib.parse.urlencode({"token": cr["PUSHOVER_TOKEN"], "user": cr["PUSHOVER_USER"],
+                                           "title": title, "message": message[:1024],
+                                           "priority": priority}).encode()
+            with urllib.request.urlopen("https://api.pushover.net/1/messages.json", data=data, timeout=20) as r:
+                if json.load(r).get("status") == 1:
+                    log(f"pushover sent: {title}")
+                    return True
+        except Exception as e:      # noqa - logged below, retried once
+            err = type(e).__name__
+        else:
+            err = "rejected"
+        if attempt == 1:
+            time.sleep(5)
+    log(f"pushover FAILED ({err}) after 2 tries: {title}")
+    return False
+
+
+# ---------------------------------------------------------------- the cycle
+
+def self_info():
+    """This box's own facts for the uptime page."""
+    up = float(open("/proc/uptime").read().split()[0])
+    boot = datetime.now(timezone.utc) - timedelta(seconds=up)
+    last_reboot_line = None
+    for path in ("/var/log/reboot-manager.log", "/var/log/ffc-reboot-manager.log"):
+        try:
+            with open(path) as f:
+                lines = [l.rstrip() for l in f if re.search(r"rebooting:|post-boot:|REBOOT HUNG", l)]
+            if lines:
+                last_reboot_line = lines[-1][:300]
+                break
+        except OSError:
+            pass
+    return {"boot": iso(boot), "uptime_s": int(up), "kernel": os.uname().release,
+            "load": open("/proc/loadavg").read().split()[0], "last_reboot": last_reboot_line}
+
+
+def sender_for(c, target, view):
+    """The box that alerts about `target`: first in alert_order that isn't target and looks up."""
+    for b in c["alert_order"]:
+        if b == target:
+            continue
+        if b == c["self"] or view.get(b, {}).get("up"):
+            return b
+    return c["self"]
+
+
+def cmd_run(dry):
+    c = load_conf()
+    me = c["self"]
+    st = load_state()
+    t = now()
+    last_run = parse(st.get("last_run"))
+    gap = last_run is None or t - last_run > STALE_GAP
+    online = ts_online()
+    peers = st.setdefault("peers", {})
+    view = {}
+
+    for b, box in c["boxes"].items():
+        if b == me:
+            continue
+        p = peers.setdefault(b, {})
+        tcp = probe_tcp(box.get("public", []))
+        # tailscale ping makes the target's tailscaled log a "disco: now using" line, so it runs
+        # only when 443 fails, or every 15 min to keep the page's Tailscale column current.
+        need_tsp = box.get("tailscale") and (not tcp or parse(p.get("tsping_at")) is None
+                                             or t - parse(p["tsping_at"]) >= DO_CHECK_EVERY)
+        if need_tsp:
+            p["tsping"] = probe_tsping(box["tailscale"])
+            p["tsping_at"] = iso(t)
+        tsp = bool(p.get("tsping")) if box.get("tailscale") else False
+        up = bool(tcp) or tsp
+        view[b] = {"up": up}
+        p.update({"name": box["name"], "checked": iso(t), "tcp443": tcp,
+                  "ts_online": online.get(box.get("tailscale"))})
+        if up:
+            p["last_ok"] = iso(t)
+        need_do = (not up) or parse(p.get("do_checked")) is None or t - parse(p["do_checked"]) >= DO_CHECK_EVERY
+        if need_do:
+            reach, status = do_status(c, box["droplet_id"])
+            p["do_api_ok"] = reach
+            p["do_status"] = status
+            p["do_checked"] = iso(t)
+
+    # can this box judge at all? If every peer looks down AND DigitalOcean's API is unreachable,
+    # the problem is most likely here: judge nothing, send nothing.
+    all_down = all(not v["up"] for v in view.values())
+    api_ok = any(peers[b].get("do_api_ok") for b in view)
+    cannot_judge = all_down and not api_ok
+    if cannot_judge and not st.get("cannot_judge"):
+        log("cannot judge: no peer answers and DigitalOcean's API is unreachable - this box may be cut off; no alerts sent")
+    if not cannot_judge and st.get("cannot_judge"):
+        log("can judge again (network back)")
+    st["cannot_judge"] = cannot_judge
+
+    for b, v in view.items():
+        p = peers[b]
+        name = p["name"]
+        if gap:                                  # this box was down/not running: don't count that time
+            p.pop("down_since", None)
+            p["alerted"] = p["i_alerted"] = False
+        if v["up"]:
+            if p.get("down_since"):
+                mins = int((t - parse(p["down_since"])).total_seconds() // 60)
+                how = "port 443" if p["tcp443"] else "Tailscale"
+                log(f"{name} is back ({how}) after {mins} min")
+                if p.get("i_alerted"):          # only the box that sent the DOWN alert sends this
+                    pushover(c, f"{name}: back up after {mins} min",
+                             f"{name} answers again ({how}) at {uk(t)} UK, after {mins} min not answering. "
+                             f"Seen by {c['boxes'][me]['name']}.", 0, dry)
+            p["down_since"] = None
+            p["alerted"] = p["i_alerted"] = False
+            continue
+        if cannot_judge:
+            continue
+        if not p.get("down_since"):
+            p["down_since"] = iso(t)
+            p["alerted"] = p["i_alerted"] = False
+            log(f"{name} not answering (port 443 and Tailscale); DigitalOcean: {p.get('do_status')}")
+            continue
+        down = t - parse(p["down_since"])
+        mins = int(down.total_seconds() // 60)
+        quiet = parse((st.get("quiet") or {}).get(b))
+        if quiet and t < quiet:
+            continue
+        sender = sender_for(c, b, view)
+        if down >= timedelta(minutes=c["alert_after_min"]) and not p.get("alerted"):
+            p["alerted"] = True
+            p["i_alerted"] = sender == me
+            if sender == me:
+                auto = "Automatic restart is ON: it will be powered off and on at %d min." % c["restart_after_min"] \
+                    if c["auto_restart"] else ("Automatic restart is off. To restart it: DigitalOcean panel, "
+                                               "Power off, wait until it shows Off, then Power on "
+                                               "(a power-cycle did not revive .net on 9 Dec).")
+                pushover(c, f"{name} DOWN for {mins} min",
+                         f"{name} has not answered on port 443 or Tailscale since {uk(parse(p['down_since']))} UK. "
+                         f"DigitalOcean says: {p.get('do_status')}. Tailscale says: "
+                         f"{'online' if p.get('ts_online') else 'offline'}. Seen by {c['boxes'][me]['name']}. {auto}",
+                         1, dry)
+            else:
+                log(f"{name} down {mins} min: {c['boxes'][sender]['name']} sends the alert")
+        if (c["auto_restart"] and sender == me and down >= timedelta(minutes=c["restart_after_min"])
+                and p.get("do_status") == "active"):
+            last = parse(p.get("restart_at"))
+            if last is None or t - last >= timedelta(hours=c["restart_min_interval_h"]):
+                p["restart_at"] = iso(t)
+                log(f"{name} down {mins} min and DigitalOcean says active: starting restart (power off + on)")
+                launch_action(b, "restart", f"auto ({c['boxes'][me]['name']})", dry)
+
+    if t - (parse(st.get("heartbeat")) or datetime.min.replace(tzinfo=timezone.utc)) >= HEARTBEAT:
+        st["heartbeat"] = iso(t)
+        parts = [f"{peers[b]['name']} {'up' if v['up'] else 'DOWN'}" for b, v in view.items()]
+        log(f"ok: {', '.join(parts)} (peer-watch {VERSION}, auto_restart={'on' if c['auto_restart'] else 'off'})")
+
+    st["self"] = dict(self_info(), name=c["boxes"][me]["name"], version=VERSION)
+    st["last_run"] = iso(t)
+    if not dry or "PEER_WATCH_STATE_DIR" in os.environ:
+        save_state(st)
+
+
+def launch_action(box, action, by, dry):
+    cmd = [os.path.abspath(sys.argv[0]), "action", box, action, "--by", by] + (["--dry-run"] if dry else [])
+    if dry:
+        print("--- WOULD LAUNCH (dry run): " + " ".join(shlex.quote(x) for x in cmd), flush=True)
+        return
+    # detached: a restart takes minutes, longer than one cron cycle
+    subprocess.Popen(["systemd-run", "--quiet", "--collect", f"--unit=peer-watch-{action}-{box}-{int(time.time())}",
+                      "/bin/sh", "-c", " ".join(shlex.quote(x) for x in cmd) + " >> /var/log/peer-watch.log 2>&1"])
+
+
+def wait_status(c, droplet_id, want, limit_s, dry):
+    if dry:
+        return True
+    end = time.time() + limit_s
+    while time.time() < end:
+        reach, s = do_status(c, droplet_id)
+        if s == want:
+            return True
+        time.sleep(10)
+    return False
+
+
+def do_action(c, droplet_id, typ, dry):
+    if dry:
+        print(f"--- DIGITALOCEAN ACTION (dry run): droplet {droplet_id} {typ}", flush=True)
+        return True, "dry-run"
+    code, d = do_call(c, "POST", f"/droplets/{int(droplet_id)}/actions", {"type": typ})
+    if code in (200, 201):
+        return True, str(d.get("action", {}).get("id"))
+    return False, f"HTTP {code}: {d.get('message', '')[:200]}"
+
+
+def cmd_action(box, action, by, dry):
+    c = load_conf()
+    if box not in c["boxes"]:
+        raise SystemExit(f"peer-watch: unknown box '{box}' (one of {', '.join(c['boxes'])})")
+    if action not in ACTIONS:
+        raise SystemExit(f"peer-watch: unknown action '{action}' (one of {', '.join(ACTIONS)})")
+    if not re.fullmatch(r"[A-Za-z0-9 ._()@:-]{1,80}", by or ""):
+        raise SystemExit("peer-watch: --by must say who asked (letters, digits, . _ ( ) @ : -)")
+    auto = by.startswith("auto")
+    if not dry and not (c["auto_restart"] if auto else c["actions_enabled"]):
+        raise SystemExit(f"peer-watch: actions are switched off ({'auto_restart' if auto else 'actions_enabled'}"
+                         f" is false in {CONF}); nothing done")
+    name, did = c["boxes"][box]["name"], c["boxes"][box]["droplet_id"]
+    lock = open(f"/run/peer-watch-action-{box}.lock" if not dry else os.devnull, "w")
+    try:
+        if not dry:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit(f"peer-watch: another action on {name} is already running; nothing done")
+    me = c["boxes"][c["self"]]["name"]
+    log(f"action {action} on {name} (droplet {did}) asked by {by} on {me}")
+    pushover(c, f"{name}: {action.replace('_', ' ')} starting",
+             f"{action} on {name} asked by {by}, run from {me}.", 0, dry)
+    steps = [("power_off", "off", 360), ("power_on", "active", 180)] if action == "restart" else \
+            [(action, {"power_off": "off", "shutdown": "off", "power_on": "active", "power_cycle": "active"}[action], 360)]
+    for typ, want, limit in steps:
+        ok, info = do_action(c, did, typ, dry)
+        if not ok:
+            log(f"action {typ} on {name} FAILED: {info}")
+            pushover(c, f"{name}: {typ.replace('_', ' ')} FAILED", f"{typ} on {name}: {info}. Asked by {by}.", 1, dry)
+            return 1
+        log(f"action {typ} on {name} accepted by DigitalOcean (action id {info}); waiting for '{want}'")
+        if not wait_status(c, did, want, limit, dry):
+            log(f"action {typ} on {name} FAILED: still not '{want}' after {limit} s")
+            pushover(c, f"{name}: {typ.replace('_', ' ')} not finished",
+                     f"{name} did not reach '{want}' within {limit // 60} min after {typ}. Check the DigitalOcean panel.",
+                     1, dry)
+            return 1
+    log(f"action {action} on {name} done")
+    pushover(c, f"{name}: {action.replace('_', ' ')} done",
+             f"{action} on {name} finished (asked by {by}). peer-watch will report when it answers again.", 0, dry)
+    return 0
+
+
+def cmd_quiet(box, minutes):
+    c = load_conf()
+    if box not in c["boxes"] or not (0 <= minutes <= 24 * 60):
+        raise SystemExit("usage: peer-watch quiet <box> <minutes 0-1440>")
+    st = load_state()
+    st.setdefault("quiet", {})[box] = iso(now() + timedelta(minutes=minutes))
+    save_state(st)
+    log(f"quiet: no alert or restart for {c['boxes'][box]['name']} until {uk(parse(st['quiet'][box]))} UK")
+
+
+def cmd_status(as_json):
+    c = load_conf()
+    st = load_state()
+    if as_json:
+        print(json.dumps({"self": st.get("self"), "peers": st.get("peers"), "last_run": st.get("last_run"),
+                          "cannot_judge": st.get("cannot_judge"), "quiet": st.get("quiet", {}),
+                          "auto_restart": c["auto_restart"], "actions_enabled": c["actions_enabled"]}, indent=1))
+        return
+    s = st.get("self") or {}
+    print(f"{s.get('name')}: up since {uk(parse(s.get('boot')))} UK, kernel {s.get('kernel')}, last run {st.get('last_run')}")
+    for b, p in (st.get("peers") or {}).items():
+        state = "DOWN since " + uk(parse(p["down_since"])) + " UK" if p.get("down_since") else "up"
+        print(f"  {p.get('name')}: {state}; 443 {p.get('tcp443')}; tailscale ping {p.get('tsping')}; "
+              f"tailscale online {p.get('ts_online')}; DigitalOcean {p.get('do_status')} ({p.get('do_checked')})")
+    print(f"auto_restart={c['auto_restart']} actions_enabled={c['actions_enabled']}")
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    cmd, rest = argv[0], argv[1:]
+    dry = "--dry-run" in rest
+    rest = [a for a in rest if a != "--dry-run"]
+    if cmd == "run":
+        os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+        lock = open("/run/peer-watch.lock" if not os.environ.get("PEER_WATCH_STATE_DIR") else
+                    os.path.join(STATE_DIR, "run.lock"), "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            log("previous run still going; skipped")
+            return 0
+        cmd_run(dry)
+        return 0
+    if cmd == "status":
+        cmd_status("--json" in rest)
+        return 0
+    if cmd == "quiet" and len(rest) == 2 and rest[1].isdigit():
+        cmd_quiet(rest[0], int(rest[1]))
+        return 0
+    if cmd == "action" and len(rest) == 4 and rest[2] == "--by":
+        return cmd_action(rest[0], rest[1], rest[3], dry)
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except SystemExit:
+        raise
+    except Exception as e:      # noqa - one line the estate rule and a reader can act on
+        log(f"peer-watch FAILED: {type(e).__name__}: {e}")
+        raise

@@ -1,0 +1,3 @@
+# peer-watch (ROP-393, 9 Dec 2026): the three droplets watch each other; alert after 10 min.
+# Source: /root/peer-watch-common on ropo.uk. Times are UTC.
+*/2 * * * * root /usr/bin/timeout 100 /usr/local/sbin/peer-watch run >> /var/log/peer-watch.log 2>&1
