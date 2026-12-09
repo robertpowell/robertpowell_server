@@ -50,7 +50,7 @@ from zoneinfo import ZoneInfo
 
 sys.dont_write_bytecode = True
 
-VERSION = "2026-12-09.2"
+VERSION = "2026-12-09.3"
 STATE_DIR = "/var/lib/estate-checks"
 SNAPSHOT = os.path.join(STATE_DIR, "snapshot.json")
 STATE = os.path.join(STATE_DIR, "starts.json")
@@ -299,7 +299,12 @@ def show(units, props):
                 cur = {}
             continue
         k, _, v = line.partition("=")
-        cur[k] = v
+        if k in cur and k.startswith("Timers"):
+            # systemctl prints one TimersCalendar= / TimersMonotonic= line PER trigger. Keeping only
+            # the last hid every other time (ROP-398: snap certbot "04:45" though it runs 04:45 + 17:48).
+            cur[k] += " " + v
+        else:
+            cur[k] = v
     if cur:
         blocks.append(cur)
     return blocks
