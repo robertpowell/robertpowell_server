@@ -23,9 +23,19 @@
     var h = Math.floor(m / 60);
     return h < 48 ? h + ' h ' + (m % 60) + ' min ago' : Math.floor(h / 24) + ' days ago';
   }
-  function span(ms) {
-    var m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
-    return d ? d + ' d ' + (h % 24) + ' h' : (h ? h + ' h ' + (m % 60) + ' min' : m + ' min');
+  /* "2w 3d 4h", "3d 4h 10m", "4h 46m", "12m": the three largest units, so the detail shrinks as it grows */
+  function rel(ms) {
+    var m = Math.floor(ms / 60000);
+    if (m < 1) { return 'just now'; }
+    var parts = [['w', Math.floor(m / 10080)], ['d', Math.floor(m / 1440) % 7], ['h', Math.floor(m / 60) % 24], ['m', m % 60]];
+    var i = 0;
+    while (i < parts.length - 1 && parts[i][1] === 0) { i++; }
+    return parts.slice(i, i + 3).map(function (p) { return p[1] + p[0]; }).join(' ') + ' ago';
+  }
+  /* Same order on every page (RoPo): ropo.uk, FFC, robertpowell.net */
+  var ORDER = ['ropo', 'ffc', 'net'];
+  function ordered(boxes) {
+    return (boxes || []).slice().sort(function (a, b) { return ORDER.indexOf(a.id) - ORDER.indexOf(b.id); });
   }
   function row(parent, label, value, cls) {
     var r = el('div', 'row');
@@ -70,7 +80,7 @@
 
     var tiles = document.getElementById('tiles');
     tiles.textContent = '';
-    (d.boxes || []).forEach(function (b) {
+    ordered(d.boxes).forEach(function (b) {
       var q = quietMap[b.id], cls = 'tile', state;
       var t = el('article', null);
       var head = el('div', 'tile-head');
@@ -79,9 +89,9 @@
       t.appendChild(head);
       if (b.self) {
         var boot = parse(b.boot);
-        state = boot ? 'Up ' + span(now - boot.getTime()) : 'Up';
-        t.appendChild(el('div', 'state', state));
-        row(t, 'Booted', ukTime(boot) + ' UK');
+        t.appendChild(el('div', 'state', 'Up'));
+        row(t, 'Last booted', boot ? rel(now - boot.getTime()) : '–');
+        row(t, 'Booted at', ukTime(boot) + ' UK');
         row(t, 'Kernel', b.kernel || '–');
         row(t, 'Load', b.load || '–');
         row(t, 'Last reboot entry', b.last_reboot || '–');

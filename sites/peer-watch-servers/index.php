@@ -98,11 +98,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     } elseif ($action === 'signin') {
         if (pws_use_token(is_string($_POST['t'] ?? null) ? $_POST['t'] : '')) {
             pws_set_session();
+            pws_note_signin();
             pws_log('signed in');
             header('Location: /servers/', true, 303);
         } else {
             pws_log('sign-in link expired or already used');
-            render_slider('request', 'Slide for a new link', 'That link has expired or was already used.');
+            if (pws_waiting()) {
+                render_close();
+            } else {
+                render_slider('request', 'Slide for a new link', 'That link has expired or was already used.');
+            }
         }
     } elseif ($action === 'signout') {
         pws_clear_session();
@@ -123,6 +128,8 @@ if ($who !== null) {
 $t = is_string($_GET['t'] ?? null) ? $_GET['t'] : '';
 if (pws_valid_token($t)) {
     render_slider('signin', 'Slide to sign in', null, $t);
+} elseif (pws_waiting()) {
+    render_close();                 // a link went to this source in the last 10 minutes: no slider
 } else {
     render_slider('request', 'Slide to sign in');
 }

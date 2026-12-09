@@ -713,7 +713,7 @@ def render_site(label, vis, pages, bots, day, home, watch_ring, contacts=0, stat
 
 # ---------- fail2ban: one service for the whole box, summarised in every email (ROP-321) ----------
 F2B_DB = "/var/lib/fail2ban/fail2ban.sqlite3"
-F2B_EXPECTED_JAILS = 12  # ROP-366, 2 Dec 2026: the shared fail2ban-common set (10 core + hc-contact, blog-login); bump with fail2ban-common boxes/robertpowell.net/jails.expected
+F2B_EXPECTED_JAILS = 13  # ROP-366, 2 Dec 2026: the shared fail2ban-common set (10 core + hc-contact, blog-login; + peer-watch-servers 9 Dec, ROP-393); bump with fail2ban-common boxes/robertpowell.net/jails.expected
 # Jails that protect one site; everything else watches all five vhosts (or ssh / the box).
 JAIL_SITE = {"blog-login": "robertpowell.com",
              "hc-contact": "highlyconfidential.co.uk"}

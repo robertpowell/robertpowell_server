@@ -25,3 +25,6 @@ logpath = /var/log/apache2/access.log
 [blog-login]
 enabled = true
 logpath = /var/log/apache2/robertpowell.com-access.log
+
+[peer-watch-servers]
+enabled = true

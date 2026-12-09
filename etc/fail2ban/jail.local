@@ -167,6 +167,21 @@ maxretry = 3
 findtime = 1d
 bantime = 1d
 
+[peer-watch-servers]
+# /servers sign-in page on robertpowell.net and FFC (ROP-393, 9 Dec 2026). After a sign-in link
+# is sent, that source sees no slider for 10 minutes, so a person cannot ask again; the page
+# itself counts requests during that wait and writes ONE "ban-request" line at 5 in an hour.
+# That line bans the address for a day, web ports only. RoPo's home addresses never see the
+# slider and are in ignoreip anyway.
+enabled = false
+filter = peer-watch-servers
+port = http,https
+logpath = /var/lib/peer-watch-servers/activity.log
+logtimezone = UTC
+maxretry = 1
+findtime = 1h
+bantime = 1d
+
 [blog-login]
 # robertpowell.com blog admin: 5 wrong passwords in 10 minutes -> 1 hour (the app has no lockout).
 enabled = false

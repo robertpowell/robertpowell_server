@@ -8,7 +8,7 @@
                "tailscaled", "do-agent", "snap.canonical-livepatch.canonical-livepatchd"],
   "ports": ["0.0.0.0:22", "*:80", "*:443", "127.0.0.1:25", "127.0.0.1:3306"],
   "nft_tables": ["inet geoip-filter", "inet f2b-table"],
-  "min_jails": 12,
+  "min_jails": 13,
   "livepatch": true,
   "urls": [
     {"url": "https://robertpowell.net/", "ok": [403]},

@@ -29,6 +29,13 @@ const PWS_SRC_PER_HOUR = 2;
 const PWS_SRC_PER_DAY = 4;
 const PWS_MAX_PER_HOUR = 6;
 const PWS_MAX_PER_DAY = 20;
+// RoPo, 9 Dec: after a link is sent, that source sees only "You can close this page" for 10 minutes
+// (no slider), until the link is used. A person cannot slide then, so link requests from that source
+// during the wait are a script: PWS_BAN_AFTER of them in an hour logs "ban-request", and the
+// peer-watch-servers fail2ban jail (fail2ban-common) bans that address for a day, web ports only.
+// A sign-in clears the source's wait and its count.
+const PWS_COOLDOWN = 600;
+const PWS_BAN_AFTER = 5;
 const PWS_HOME = ['81.129.151.196', '81.129.151.215', '81.129.151.32', '81.103.25.79',
                   '2a00:23c4:1229:f801::/64', '100.64.0.0/10', 'fd7a:115c:a1e0::/48'];
 
@@ -187,6 +194,9 @@ function pws_send_link(): string
                 $sent[] = [$e[0], $e[1]];
             }
         }
+        if (pws_waiting($src)) {
+            return pws_refuse_waiting($src);
+        }
         $limited = pws_limit($sent, $src, $now);
         if ($limited !== null) {
             return $limited;
@@ -269,6 +279,64 @@ function pws_limit(array $sent, string $src, int $now): ?string
         return 'limited-box';
     }
     return null;
+}
+
+function pws_read_json(string $name): array
+{
+    $d = json_decode((string)@file_get_contents(PWS_DATA . '/' . $name), true);
+    return is_array($d) ? $d : [];
+}
+
+function pws_write_json(string $name, array $d): void
+{
+    file_put_contents(PWS_DATA . '/' . $name . '.tmp', json_encode($d));
+    rename(PWS_DATA . '/' . $name . '.tmp', PWS_DATA . '/' . $name);
+}
+
+/** True while this source waits: a link went to it in the last PWS_COOLDOWN s and it has not signed in since. */
+function pws_waiting(?string $src = null): bool
+{
+    $src ??= pws_source($_SERVER['REMOTE_ADDR'] ?? '');
+    $since = time() - PWS_COOLDOWN;
+    $signedIn = (int)(pws_read_json('signins.json')[$src] ?? 0);
+    foreach (pws_read_json('sends.json') as $e) {
+        if (is_array($e) && ($e[1] ?? null) === $src && is_int($e[0] ?? null) && $e[0] > $since && $e[0] > $signedIn) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** A sign-in ends the source's wait and clears its refused count. */
+function pws_note_signin(): void
+{
+    $src = pws_source($_SERVER['REMOTE_ADDR'] ?? '');
+    $s = array_filter(pws_read_json('signins.json'), fn($ts) => is_int($ts) && $ts > time() - 86400);
+    $s[$src] = time();
+    pws_write_json('signins.json', $s);
+    $r = pws_read_json('refused.json');
+    unset($r[$src]);
+    pws_write_json('refused.json', $r);
+}
+
+/** A link request during the wait: count it; at PWS_BAN_AFTER in an hour, ask fail2ban for a ban. */
+function pws_refuse_waiting(string $src): string
+{
+    $now = time();
+    $r = pws_read_json('refused.json');
+    $list = array_values(array_filter($r[$src] ?? [], fn($ts) => is_int($ts) && $ts > $now - 3600));
+    $list[] = $now;
+    $r[$src] = $list;
+    foreach ($r as $k => $v) {                       // drop sources with nothing in the last hour
+        if (!array_filter((array)$v, fn($ts) => is_int($ts) && $ts > $now - 3600)) {
+            unset($r[$k]);
+        }
+    }
+    pws_write_json('refused.json', $r);
+    if (count($list) >= PWS_BAN_AFTER) {
+        pws_log('ban-request: ' . count($list) . ' link requests in an hour during the wait');
+    }
+    return 'refused-waiting (' . count($list) . ' in the last hour)';
 }
 
 function pws_h(string $s): string
