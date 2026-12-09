@@ -50,7 +50,7 @@ from zoneinfo import ZoneInfo
 
 sys.dont_write_bytecode = True
 
-VERSION = "2026-12-09.1"
+VERSION = "2026-12-09.2"
 STATE_DIR = "/var/lib/estate-checks"
 SNAPSHOT = os.path.join(STATE_DIR, "snapshot.json")
 STATE = os.path.join(STATE_DIR, "starts.json")
@@ -227,9 +227,13 @@ def update_starts(state, problems):
     # is gone before it looks, so its CMD line has no _SYSTEMD_UNIT and `-u cron.service` missed it:
     # FFC's 03:10 e2scrub showed "missed" on 9 Dec although it ran. Every CMD line carries
     # SYSLOG_IDENTIFIER=CRON. Replay over 8 days on all 3 boxes: no start lost, 63 gained.
+    # BOTH clauses require _UID=0: the tag is whatever the sender says, so `logger -t CRON` from
+    # www-data could forge a start and hide a missed job; _UID comes from the kernel (socket
+    # credentials) and is present even when the unit is lost. Every genuine CMD line has _UID=0
+    # (86k checked); _COMM cannot be required, it is missing on exactly the lines this recovers.
     # The --after-cursor pair must stay LAST: the retry below drops it with cmd[:-2].
-    cmd = ["journalctl", "_SYSTEMD_UNIT=cron.service", "+", "SYSLOG_IDENTIFIER=CRON", "-o", "json", "--no-pager",
-           "--output-fields=MESSAGE,__REALTIME_TIMESTAMP"]
+    cmd = ["journalctl", "_SYSTEMD_UNIT=cron.service", "_UID=0", "+", "SYSLOG_IDENTIFIER=CRON", "_UID=0",
+           "-o", "json", "--no-pager", "--output-fields=MESSAGE,__REALTIME_TIMESTAMP"]
     cursor = state.get("cursor")
     if cursor:
         cmd += ["--after-cursor", cursor]
