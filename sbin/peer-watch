@@ -32,7 +32,14 @@ Commands:
   peer-watch run [--dry-run]            one cycle (cron)
   peer-watch status                     the current view, human-readable
   peer-watch status --json              the same as JSON (for the uptime page)
-  peer-watch quiet <box> <minutes>      no alert / restart for that box for a while (planned work)
+  peer-watch quiet <box> <minutes>      no alert / restart for that box for a while, on THIS box only
+  peer-watch quiet-all <box> <minutes> --by WHO [--dry-run]
+                                        the same on all three boxes (here + the others over SSH with
+                                        the restricted key); prints one JSON result. The dashboard
+                                        form calls this through /usr/local/sbin/peer-watch-quiet.
+  peer-watch quiet-serve                the ONLY command the quiet key may run on a box (forced
+                                        command): reads 'quiet <box> <minutes> <who>' from
+                                        SSH_ORIGINAL_COMMAND
   peer-watch action <box> <power_off|power_on|power_cycle|shutdown|restart> --by WHO [--dry-run]
 
 --dry-run never sends a Pushover and never calls a DigitalOcean action; it prints them instead,
@@ -58,7 +65,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-VERSION = "2026-12-09.2"
+VERSION = "2026-12-09.3"
 CONF = os.environ.get("PEER_WATCH_CONF", "/etc/peer-watch.json")
 STATE_DIR = os.environ.get("PEER_WATCH_STATE_DIR", "/var/lib/peer-watch")
 STATE = os.path.join(STATE_DIR, "state.json")
@@ -87,8 +94,18 @@ def uk(t):
     return t.astimezone(UK).strftime("%H:%M %d %b") if t else "?"
 
 
+LOG_ALSO = None     # set for commands whose stdout is not the log (quiet*, run by hand / sudo / SSH)
+
+
 def log(msg):
-    print(f"{now():%Y-%m-%d %H:%M:%SZ} {msg}", flush=True)
+    line = f"{now():%Y-%m-%d %H:%M:%SZ} {msg}"
+    print(line, flush=True)
+    if LOG_ALSO:
+        try:
+            with open(LOG_ALSO, "a") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
 
 
 def read_env(path):
@@ -452,14 +469,119 @@ def cmd_action(box, action, by, dry):
     return 0
 
 
-def cmd_quiet(box, minutes):
+WHO_RE = r"[A-Za-z0-9._@:()-]{1,60}"
+QUIET_KEY = "/root/.ssh/peer_watch_quiet_ed25519"
+QUIET_KNOWN_HOSTS = "/etc/peer-watch/known_hosts"
+
+
+def run_lock(wait_s=90):
+    """The lock `run` holds: a quiet written while a run is in flight would be overwritten
+    when that run saves its state."""
+    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+    lock = open("/run/peer-watch.lock" if not os.environ.get("PEER_WATCH_STATE_DIR") else
+                os.path.join(STATE_DIR, "run.lock"), "w")
+    end = time.time() + wait_s
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except OSError:
+            if time.time() > end:
+                raise SystemExit("peer-watch: a run is still going after %d s; quiet not set" % wait_s)
+            time.sleep(1)
+
+
+def check_quiet_args(c, box, minutes, by):
+    if box not in c["boxes"]:
+        raise SystemExit(f"peer-watch: unknown box '{box}' (one of {', '.join(c['boxes'])})")
+    if not (0 <= minutes <= 24 * 60):
+        raise SystemExit("peer-watch: minutes must be 0-1440 (0 clears a quiet)")
+    if not re.fullmatch(WHO_RE, by or ""):
+        raise SystemExit("peer-watch: who must be letters, digits, . _ @ : ( ) - (max 60)")
+
+
+def cmd_quiet(box, minutes, by="hand", dry=False):
+    """Set (minutes > 0) or clear (0) a quiet for `box` on THIS box. Returns the until-time."""
     c = load_conf()
-    if box not in c["boxes"] or not (0 <= minutes <= 24 * 60):
-        raise SystemExit("usage: peer-watch quiet <box> <minutes 0-1440>")
+    check_quiet_args(c, box, minutes, by)
+    until = now() + timedelta(minutes=minutes)
+    name = c["boxes"][box]["name"]
+    if dry:
+        print(f"--- QUIET (dry run): {name} until {uk(until)} UK on {c['boxes'][c['self']]['name']}", flush=True)
+        return until
+    lock = run_lock()
     st = load_state()
-    st.setdefault("quiet", {})[box] = iso(now() + timedelta(minutes=minutes))
+    st.setdefault("quiet", {})[box] = iso(until)
+    st.setdefault("quiet_by", {})[box] = by
     save_state(st)
-    log(f"quiet: no alert or restart for {c['boxes'][box]['name']} until {uk(parse(st['quiet'][box]))} UK")
+    lock.close()
+    if minutes:
+        log(f"quiet: no alert or restart for {name} until {uk(until)} UK (by {by})")
+    else:
+        log(f"quiet: cleared for {name} (by {by})")
+    return until
+
+
+def cmd_quiet_serve():
+    """Forced command of the quiet key. Accepts exactly 'quiet <box> <minutes> <who>'."""
+    oc = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    m = re.fullmatch(r"quiet ([a-z]{2,10}) ([0-9]{1,4}) (" + WHO_RE + ")", oc)
+    if not m:
+        print("error: refused (expected 'quiet <box> <minutes> <who>')", flush=True)
+        log(f"quiet-serve refused a command of {len(oc)} characters")
+        return 1
+    try:
+        until = cmd_quiet(m.group(1), int(m.group(2)), m.group(3))
+    except SystemExit as e:
+        print(f"error: {e}", flush=True)
+        return 1
+    print(f"ok {iso(until)}", flush=True)
+    return 0
+
+
+def cmd_quiet_all(box, minutes, by, dry):
+    """Quiet `box` on every box (the alerts about it come from the others). One JSON line out."""
+    c = load_conf()
+    check_quiet_args(c, box, minutes, by)
+    me = c["self"]
+    results = {}
+    for b, info in c["boxes"].items():
+        if b == me:
+            try:
+                cmd_quiet(box, minutes, by, dry)
+                results[b] = "ok"
+            except SystemExit as e:
+                results[b] = f"error: {e}"
+            continue
+        if dry:
+            print(f"--- SSH (dry run): {info['name']} ({info['tailscale']}) quiet {box} {minutes} {by}", flush=True)
+            results[b] = "ok (dry run)"
+            continue
+        cmd = ["ssh", "-i", QUIET_KEY, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+               "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=yes",
+               "-o", f"UserKnownHostsFile={QUIET_KNOWN_HOSTS}", "-o", "LogLevel=ERROR",
+               f"root@{info['tailscale']}", f"quiet {box} {minutes} {by}"]
+        out = ""
+        for attempt in (1, 2):                           # fail better: one retry for a blip
+            try:
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                out = (p.stdout.strip() or p.stderr.strip() or f"exit {p.returncode}").splitlines()[-1][:200]
+                if p.returncode == 0 and out.startswith("ok "):
+                    break
+            except subprocess.TimeoutExpired:
+                out = "timed out"
+            if attempt == 1:
+                time.sleep(2)
+        results[b] = "ok" if out.startswith("ok ") else f"error: {out}"
+    until = now() + timedelta(minutes=minutes)
+    needed = [b for b in c["boxes"] if b != box]          # the boxes that could alert about `box`
+    ok_needed = all(results[b].startswith("ok") for b in needed)
+    log(f"quiet-all {box} {minutes} min by {by}: " + ", ".join(f"{c['boxes'][b]['name']} {r}" for b, r in results.items())
+        + ("" if ok_needed else " - INCOMPLETE: a box that could alert did not take it"))
+    print(json.dumps({"box": box, "name": c["boxes"][box]["name"], "minutes": minutes, "until": iso(until),
+                      "until_uk": uk(until), "by": by, "dry_run": dry, "complete": ok_needed,
+                      "results": {c["boxes"][b]["name"]: r for b, r in results.items()}}), flush=True)
+    return 0 if ok_needed else 3
 
 
 def cmd_status(as_json):
@@ -468,6 +590,7 @@ def cmd_status(as_json):
     if as_json:
         print(json.dumps({"self": st.get("self"), "peers": st.get("peers"), "last_run": st.get("last_run"),
                           "cannot_judge": st.get("cannot_judge"), "quiet": st.get("quiet", {}),
+                          "quiet_by": st.get("quiet_by", {}),
                           "auto_restart": c["auto_restart"], "actions_enabled": c["actions_enabled"]}, indent=1))
         return
     s = st.get("self") or {}
@@ -487,22 +610,27 @@ def main(argv):
     dry = "--dry-run" in rest
     rest = [a for a in rest if a != "--dry-run"]
     if cmd == "run":
-        os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
-        lock = open("/run/peer-watch.lock" if not os.environ.get("PEER_WATCH_STATE_DIR") else
-                    os.path.join(STATE_DIR, "run.lock"), "w")
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            log("previous run still going; skipped")
+            lock = run_lock(wait_s=0)
+        except SystemExit:
+            log("previous run (or a quiet) still going; skipped")
             return 0
         cmd_run(dry)
+        lock.close()
         return 0
     if cmd == "status":
         cmd_status("--json" in rest)
         return 0
+    if cmd in ("quiet", "quiet-all", "quiet-serve") and not dry and "PEER_WATCH_STATE_DIR" not in os.environ:
+        global LOG_ALSO
+        LOG_ALSO = "/var/log/peer-watch.log"
     if cmd == "quiet" and len(rest) == 2 and rest[1].isdigit():
-        cmd_quiet(rest[0], int(rest[1]))
+        cmd_quiet(rest[0], int(rest[1]), "hand", dry)
         return 0
+    if cmd == "quiet-all" and len(rest) == 4 and rest[1].isdigit() and rest[2] == "--by":
+        return cmd_quiet_all(rest[0], int(rest[1]), rest[3], dry)
+    if cmd == "quiet-serve" and not rest:
+        return cmd_quiet_serve()
     if cmd == "action" and len(rest) == 4 and rest[2] == "--by":
         return cmd_action(rest[0], rest[1], rest[3], dry)
     print(__doc__)
