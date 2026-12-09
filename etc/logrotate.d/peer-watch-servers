@@ -1,0 +1,11 @@
+# peer-watch /servers sign-in activity (ROP-393 v.7). Kept 3+ years (standing rule).
+/var/lib/peer-watch-servers/activity.log {
+    monthly
+    rotate 40
+    compress
+    delaycompress
+    missingok
+    notifempty
+    su www-data www-data
+    create 0600 www-data www-data
+}

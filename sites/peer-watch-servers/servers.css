@@ -42,3 +42,31 @@ nav a[aria-current="page"] { color: var(--text); background: var(--card); border
 .quiet ul { margin: 0 0 8px; padding-left: 18px; }
 .hint { color: var(--muted); font-size: 13px; margin: 0; }
 code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* sign-in pages (v.7) */
+.head-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.signout { margin: 0; }
+.plain-btn { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--border);
+             border-radius: 8px; padding: 8px 16px; cursor: pointer; }
+.plain-btn:hover, .plain-btn:focus-visible { border-color: var(--blue); }
+.plain-btn.small { font-size: 13px; padding: 4px 12px; }
+body.signin { display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 16px; }
+.signin-box { width: 100%; max-width: 380px; text-align: center; }
+.signin-note { color: var(--muted); margin: 0 0 16px; }
+.slide-form { margin: 0; }
+.slide-wrap { position: relative; height: 56px; border-radius: 28px; background: var(--card);
+              border: 1px solid var(--border); }
+.slide-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+               padding-left: 40px; color: var(--muted); pointer-events: none; font-size: 15px; }
+input.slide { -webkit-appearance: none; appearance: none; position: relative; display: block; width: 100%;
+              height: 100%; margin: 0; padding: 0 4px; background: transparent; cursor: grab; border-radius: 28px; }
+input.slide:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+input.slide::-webkit-slider-runnable-track { height: 100%; background: transparent; border: 0; }
+input.slide::-moz-range-track { height: 100%; background: transparent; border: 0; }
+input.slide::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 48px; height: 48px;
+              margin-top: 3px; border-radius: 50%; background: var(--blue); border: 0; cursor: grab; }
+input.slide::-moz-range-thumb { width: 48px; height: 48px; border-radius: 50%; background: var(--blue); border: 0; cursor: grab; }
+.slide-form.done .slide-wrap { border-color: var(--green); }
+.slide-form.done input.slide::-webkit-slider-thumb { background: var(--green); }
+.slide-form.done input.slide::-moz-range-thumb { background: var(--green); }
+.slide-help { color: var(--muted); font-size: 12px; margin: 8px 0 0; }

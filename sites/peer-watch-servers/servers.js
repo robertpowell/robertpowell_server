@@ -119,8 +119,9 @@
   }
 
   function load() {
-    fetch('status.json', { cache: 'no-store', credentials: 'same-origin' })
+    fetch('status.php', { cache: 'no-store', credentials: 'same-origin' })
       .then(function (r) {
+        if (r.status === 401) { throw new Error('signed out - reload this page to sign in again'); }
         if (!r.ok) { throw new Error('HTTP ' + r.status); }
         return r.json();
       })

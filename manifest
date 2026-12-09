@@ -38,10 +38,11 @@ sbin                              | /usr/local/sbin                             
 etc/apache2/sites-available       | /etc/apache2/sites-available                   | root:root          | 755 | 644 | 000-default*,default-ssl*
 etc/apache2/conf-available        | /etc/apache2/conf-available                    | root:root          | 755 | 644 | only:no-gzip-contact.conf,security-no-indexes.conf
 etc/apache2                       | /etc/apache2                                   | root:root          | 755 | 644 | only:www-to-bare.inc
+share/peer-watch-servers          | /usr/local/share/peer-watch-servers            | root:root          | 755 | 644 |
 etc/apache2/snippets              | /etc/apache2/snippets                          | root:root          | 755 | 644 | only:peer-watch-servers.conf
 etc/fail2ban                      | /etc/fail2ban                                  | root:root          | 755 | 644 | only:jail.local,fail2ban.local,ignoreip.static,jail.d/,jail.d/05-start-order.conf,jail.d/10-box.local,nft-queue.sh,ignore-cached.sh,action.d/,action.d/sendmail-common.local,action.d/nftables.local,filter.d/,filter.d/apache-403.conf,filter.d/apache-404.conf,filter.d/apache-auth.local,filter.d/apache-badbots.local,filter.d/apache-probe.conf,filter.d/blog-login.conf,filter.d/fileupload-abuse.conf,filter.d/fileupload-login.conf,filter.d/hc-contact.conf,filter.d/mta-sts-probe.conf
 etc/cron.d                        | /etc/cron.d                                    | root:root          | 755 | 644 | .placeholder,certbot,e2scrub_all,php,popularity-contest,sysstat
-etc/logrotate.d                   | /etc/logrotate.d                               | root:root          | 755 | 644 | only:apache2,custom-reports,reboot-manager,estate-checks,peer-watch
+etc/logrotate.d                   | /etc/logrotate.d                               | root:root          | 755 | 644 | only:apache2,custom-reports,reboot-manager,estate-checks,peer-watch,peer-watch-servers
 etc                               | /etc                                           | root:root          | 755 | 644 | only:reboot-manager.json,f2b-notify.conf,commit-alert.json,peer-watch.json
 etc/estate-checks                 | /etc/estate-checks                             | root:root          | 755 | 640 |
 etc/restic                        | /etc/restic                                    | root:root          | 755 | 644 |
