@@ -23,8 +23,12 @@ const PWS_HOSTS = ['robertpowell.net', 'fleetfootclinic.co.uk'];
 const PWS_LINK_TTL = 900;              // 15 min
 const PWS_SESSION_TTL = 30 * 86400;    // 30 days per browser
 const PWS_COOKIE = '__Host-pws';
-const PWS_MAX_PER_HOUR = 3;
-const PWS_MAX_PER_DAY = 10;
+// Per source (one IPv4 address, or one IPv6 /64) first, so one source cannot spend the box's
+// allowance and lock RoPo out; then box-wide, which caps mail volume (reputation) whatever the source.
+const PWS_SRC_PER_HOUR = 2;
+const PWS_SRC_PER_DAY = 4;
+const PWS_MAX_PER_HOUR = 6;
+const PWS_MAX_PER_DAY = 20;
 const PWS_HOME = ['81.129.151.196', '81.129.151.215', '81.129.151.32', '81.103.25.79',
                   '2a00:23c4:1229:f801::/64', '100.64.0.0/10', 'fd7a:115c:a1e0::/48'];
 
@@ -173,11 +177,19 @@ function pws_send_link(): string
     }
     try {
         $now = time();
-        $sent = array_values(array_filter(json_decode((string)@file_get_contents(PWS_DATA . '/sends.json'), true) ?: [],
-            fn($ts) => is_int($ts) && $ts > $now - 86400));
-        $lastHour = count(array_filter($sent, fn($ts) => $ts > $now - 3600));
-        if ($lastHour >= PWS_MAX_PER_HOUR || count($sent) >= PWS_MAX_PER_DAY) {
-            return 'limited';
+        $src = pws_source($_SERVER['REMOTE_ADDR'] ?? '');
+        $sent = [];
+        foreach (json_decode((string)@file_get_contents(PWS_DATA . '/sends.json'), true) ?: [] as $e) {
+            if (is_int($e)) {
+                $e = [$e, ''];                       // v.7 entries had no source
+            }
+            if (is_array($e) && is_int($e[0] ?? null) && is_string($e[1] ?? null) && $e[0] > $now - 86400) {
+                $sent[] = [$e[0], $e[1]];
+            }
+        }
+        $limited = pws_limit($sent, $src, $now);
+        if ($limited !== null) {
+            return $limited;
         }
         foreach (glob(PWS_DATA . '/tokens/*') ?: [] as $old) {     // tidy expired tokens
             if ((int)@file_get_contents($old) < $now) {
@@ -194,7 +206,7 @@ function pws_send_link(): string
               . "Sign in - the link works once, for 15 minutes:\n"
               . "https://{$host}/servers/?t={$token}\n\n"
               . "If this was not you, ignore this email: nothing happens unless the link is used.\n"
-              . "Links are limited to " . PWS_MAX_PER_HOUR . " an hour and " . PWS_MAX_PER_DAY . " a day.\n\n"
+              . "Links are limited to " . PWS_SRC_PER_HOUR . " an hour per address (" . PWS_MAX_PER_HOUR . " in all).\n\n"
               . "-- peer-watch on {$host} (ROP-393)\n";
         $headers = "From: \"{$host} servers\" <{$c['SERVERS_FROM']}>\r\n"
                  . "Auto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\n"
@@ -213,13 +225,50 @@ function pws_send_link(): string
             error_log('peer-watch /servers: could not hand the sign-in link to the mail system');
             return 'mail-failed';
         }
-        $sent[] = $now;
+        $sent[] = [$now, $src];
         file_put_contents(PWS_DATA . '/sends.json', json_encode($sent));
         return $c['SERVERS_MAIL'] === 'dryrun' ? 'sent-dryrun' : 'sent';
     } finally {
         flock($lock, LOCK_UN);
         fclose($lock);
     }
+}
+
+/** The rate-limit source: an IPv4 address, or the /64 of an IPv6 address. */
+function pws_source(string $ip): string
+{
+    $b = @inet_pton($ip);
+    if ($b === false) {
+        return 'unknown';
+    }
+    return strlen($b) === 16 ? bin2hex(substr($b, 0, 8)) . '::/64' : $ip;
+}
+
+/**
+ * Rate-limit decision on the last day's sends ([[time, source], ...]): null = may send, else the
+ * reason. Pure, so it can be tested without a web server.
+ */
+function pws_limit(array $sent, string $src, int $now): ?string
+{
+    $hour = $day = $srcHour = $srcDay = 0;
+    foreach ($sent as [$ts, $from]) {
+        if ($ts <= $now - 86400) {
+            continue;
+        }
+        $day++;
+        $hour += $ts > $now - 3600 ? 1 : 0;
+        if ($from === $src) {
+            $srcDay++;
+            $srcHour += $ts > $now - 3600 ? 1 : 0;
+        }
+    }
+    if ($srcHour >= PWS_SRC_PER_HOUR || $srcDay >= PWS_SRC_PER_DAY) {
+        return 'limited-source';
+    }
+    if ($hour >= PWS_MAX_PER_HOUR || $day >= PWS_MAX_PER_DAY) {
+        return 'limited-box';
+    }
+    return null;
 }
 
 function pws_h(string $s): string
