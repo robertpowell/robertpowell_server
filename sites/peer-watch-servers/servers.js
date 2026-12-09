@@ -1,0 +1,145 @@
+/* peer-watch /servers page (ROP-393 v.6). Reads status.json (peer-watch's web.json, written every
+   2 minutes by root). Every value goes in with textContent: no innerHTML, no inline handlers. */
+(function () {
+  'use strict';
+  var STALE_MIN = 6;
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = String(text); }
+    return e;
+  }
+  function parse(s) { var d = s ? new Date(s) : null; return d && !isNaN(d) ? d : null; }
+  function ukTime(d) {
+    return d ? d.toLocaleString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit',
+                                           day: 'numeric', month: 'short' }) : '–';
+  }
+  function ago(d) {
+    if (!d) { return '–'; }
+    var m = Math.round((Date.now() - d.getTime()) / 60000);
+    if (m < 1) { return 'just now'; }
+    if (m < 60) { return m + ' min ago'; }
+    var h = Math.floor(m / 60);
+    return h < 48 ? h + ' h ' + (m % 60) + ' min ago' : Math.floor(h / 24) + ' days ago';
+  }
+  function span(ms) {
+    var m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+    return d ? d + ' d ' + (h % 24) + ' h' : (h ? h + ' h ' + (m % 60) + ' min' : m + ' min');
+  }
+  function row(parent, label, value, cls) {
+    var r = el('div', 'row');
+    r.appendChild(el('span', null, label));
+    r.appendChild(el('strong', cls || null, value));
+    parent.appendChild(r);
+  }
+  function yesNo(v) { return v === true ? ['yes', 'yes'] : (v === false ? ['no', 'no'] : ['–', null]); }
+
+  function markNav() {
+    var links = document.querySelectorAll('nav a[data-host]');
+    for (var i = 0; i < links.length; i++) {
+      if (links[i].getAttribute('data-host') === location.hostname) {
+        links[i].setAttribute('aria-current', 'page');
+      }
+    }
+  }
+
+  function render(d) {
+    var now = Date.now(), me = null, quietMap = {};
+    (d.quiet || []).forEach(function (q) { quietMap[q.id] = q; });
+    (d.boxes || []).forEach(function (b) { if (b.self) { me = b; } });
+    var meName = me ? me.name : 'this box';
+    document.getElementById('title').textContent = 'Servers, as ' + meName + ' sees them';
+    document.title = 'Servers – ' + meName;
+    document.getElementById('me').textContent = meName;
+    var last = parse(d.last_run);
+    document.getElementById('checked').textContent = 'Checked ' + ago(last) + ' (peer-watch ' + (d.version || '?') + ')';
+
+    var banner = document.getElementById('banner');
+    banner.className = 'banner';
+    banner.hidden = true;
+    if (!last || now - last.getTime() > STALE_MIN * 60000) {
+      banner.textContent = 'peer-watch on ' + meName + ' has not run since ' + ukTime(last) +
+        ' UK. What you see below is old. Check the other two pages.';
+      banner.hidden = false;
+    } else if (d.cannot_judge) {
+      banner.classList.add('warn');
+      banner.textContent = meName + ' cannot reach the other boxes or DigitalOcean: it may be the one cut off, so it sends no alerts. Check the other two pages.';
+      banner.hidden = false;
+    }
+
+    var tiles = document.getElementById('tiles');
+    tiles.textContent = '';
+    (d.boxes || []).forEach(function (b) {
+      var q = quietMap[b.id], cls = 'tile', state;
+      var t = el('article', null);
+      var head = el('div', 'tile-head');
+      head.appendChild(el('span', 'tile-name', b.name));
+      if (b.self) { head.appendChild(el('span', 'tag', 'this box')); }
+      t.appendChild(head);
+      if (b.self) {
+        var boot = parse(b.boot);
+        state = boot ? 'Up ' + span(now - boot.getTime()) : 'Up';
+        t.appendChild(el('div', 'state', state));
+        row(t, 'Booted', ukTime(boot) + ' UK');
+        row(t, 'Kernel', b.kernel || '–');
+        row(t, 'Load', b.load || '–');
+        row(t, 'Last reboot entry', b.last_reboot || '–');
+      } else {
+        if (!b.up) { cls += ' bad'; state = 'NOT ANSWERING since ' + ukTime(parse(b.down_since)) + ' UK'; }
+        else if (b.partial) { cls += ' partial'; state = 'Partly reachable'; }
+        else { state = 'Answering'; }
+        if (q) { cls += ' quieted'; }
+        t.appendChild(el('div', 'state', state));
+        if (b.up && b.partial) {
+          t.appendChild(el('div', 'note', 'Since ' + ukTime(parse(b.partial_since)) + ' UK, not on: ' + b.partial.join(', ')));
+        }
+        if (q) { t.appendChild(el('div', 'note', 'Quiet until ' + ukTime(parse(q.until)) + ' UK' + (q.by ? ' (by ' + q.by + ')' : ''))); }
+        (b.addrs || []).forEach(function (a) {
+          var yn = yesNo(a.ok);
+          row(t, a.family, yn[0], yn[1]);
+          t.appendChild(el('div', 'addr', a.addr));
+        });
+        var tp = yesNo(b.tsping), to = yesNo(b.ts_online);
+        row(t, 'Tailscale ping', tp[0], tp[1]);
+        row(t, 'Tailscale says online', to[0], to[1]);
+        row(t, 'DigitalOcean', (b.do_status || '–') + (b.do_checked ? ' (' + ago(parse(b.do_checked)) + ')' : ''));
+        row(t, 'Last answered', ago(parse(b.last_ok)));
+      }
+      t.className = cls;
+      tiles.appendChild(t);
+    });
+
+    var ql = document.getElementById('quiet');
+    ql.textContent = '';
+    if (!(d.quiet || []).length) { ql.appendChild(el('li', null, 'Nothing is quieted.')); }
+    (d.quiet || []).forEach(function (q) {
+      ql.appendChild(el('li', null, q.name + ': until ' + ukTime(parse(q.until)) + ' UK' + (q.by ? ' (by ' + q.by + ')' : '')));
+    });
+  }
+
+  function load() {
+    fetch('status.json', { cache: 'no-store', credentials: 'same-origin' })
+      .then(function (r) {
+        if (!r.ok) { throw new Error('HTTP ' + r.status); }
+        return r.json();
+      })
+      .then(render)
+      .catch(function (e) {
+        var banner = document.getElementById('banner');
+        banner.className = 'banner';
+        banner.textContent = 'Could not read this box\'s status (' + e.message + '). Try one of the other two pages.';
+        banner.hidden = false;
+        document.getElementById('checked').textContent = 'Not loaded';
+        var ql = document.getElementById('quiet');
+        ql.textContent = '';
+        ql.appendChild(el('li', null, 'Not known (status not loaded).'));
+      });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    markNav();
+    load();
+    setInterval(load, 60000);
+  });
+}());

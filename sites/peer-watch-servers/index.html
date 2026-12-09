@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>Servers</title>
+<link rel="stylesheet" href="servers.css?v=20261209">
+<script src="servers.js?v=20261209" defer></script>
+</head>
+<body>
+<header>
+  <h1 id="title">Servers</h1>
+  <p class="sub"><span id="checked">Loading…</span></p>
+  <nav aria-label="The three status pages">
+    <span class="nav-label">Status pages:</span>
+    <a href="https://ropo.uk/dashboard/peer-watch" data-host="ropo.uk">ropo.uk</a>
+    <a href="https://robertpowell.net/servers/" data-host="robertpowell.net">robertpowell.net</a>
+    <a href="https://fleetfootclinic.co.uk/servers/" data-host="fleetfootclinic.co.uk">fleetfootclinic.co.uk</a>
+  </nav>
+</header>
+<main>
+  <div id="banner" class="banner" hidden></div>
+  <p class="about">The three droplets check each other every 2 minutes. This page shows how <strong id="me">this box</strong> sees the other two. If one stops answering for 10 minutes, a priority Pushover is sent. If this page will not load, try one of the other two.</p>
+  <div id="tiles" class="tiles"></div>
+  <section class="quiet">
+    <h2>Quiet now</h2>
+    <ul id="quiet"><li>Loading…</li></ul>
+    <p class="hint">To quiet a box for planned work, use the form on the ropo.uk page, or <code>peer-watch quiet-all &lt;box&gt; &lt;minutes&gt; --by &lt;you&gt;</code> as root on any of the three boxes.</p>
+  </section>
+</main>
+</body>
+</html>

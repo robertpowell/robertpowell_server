@@ -9,10 +9,15 @@ Every 2 minutes (cron) each box probes the other two, using nothing that writes 
 the target:
   * a TCP connect to port 443 on each public address (closed straight away, no TLS, no request);
   * `tailscale ping` (works below the tailnet policy, so it needs no grant) - only when 443
-    fails, or every 15 min: it makes the target's tailscaled log a line;
+    fails, while the last ping failed, or every 15 min: a successful one makes the target's
+    tailscaled log a line;
   * Tailscale's control-plane "Online" flag;
   * DigitalOcean's droplet status (asked only when a probe fails, or every 15 minutes).
-A box counts as UP if port 443 OR Tailscale answers.
+A box counts as UP if port 443 OR Tailscale answers. If one path (an address, or Tailscale
+ping) fails for 30 min while another answers, the box is "partly reachable" (v.4, ROP-394): the
+status line - hourly, and at once whenever the problems change - then says WARNING, and the
+checks page shows amber until an "ok:" line. Where the config sets "dashboard_notify" (ropo.uk),
+every push and every other change also becomes a browser notice on the dashboard (v.5).
 
 When a box has not answered for ALERT_AFTER minutes, ONE of the other boxes sends a priority
 Pushover: the first in `alert_order` that is not the down box itself (so normally ropo.uk; .net
@@ -65,7 +70,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-VERSION = "2026-12-09.4"
+VERSION = "2026-12-09.6"
 CONF = os.environ.get("PEER_WATCH_CONF", "/etc/peer-watch.json")
 STATE_DIR = os.environ.get("PEER_WATCH_STATE_DIR", "/var/lib/peer-watch")
 STATE = os.path.join(STATE_DIR, "state.json")
@@ -153,6 +158,53 @@ def save_state(st):
         json.dump(st, f, indent=1, sort_keys=True)
     os.chmod(tmp, 0o644)
     os.replace(tmp, STATE)
+    try:
+        write_web(st)
+    except Exception as e:                      # the page must never break the watch
+        log(f"web.json not written ({type(e).__name__}: {e}); the /servers page shows old data")
+
+
+# The three status pages (v.6). Each links to the other two, so one that is down can be checked
+# from another. Only ropo.uk's needs the dashboard login; the /servers pages are static files
+# that read web.json (home addresses, or a password).
+PAGES = {"ropo": "https://ropo.uk/dashboard/peer-watch", "net": "https://robertpowell.net/servers/",
+         "ffc": "https://fleetfootclinic.co.uk/servers/"}
+
+
+def write_web(st):
+    """web.json next to state.json: what the /servers page shows, in the same shape as the ropo.uk
+    dashboard's /api/peer-watch. No droplet ids, no 'by' detail beyond who set a quiet."""
+    c = load_conf()
+    boxes_c = c.get("boxes", {})
+    names = {b: (boxes_c.get(b) or {}).get("name", b) for b in boxes_c}
+    me = st.get("self") or {}
+    boxes = [{"id": c.get("self"), "name": me.get("name") or names.get(c.get("self")), "self": True, "up": True,
+              "boot": me.get("boot"), "kernel": me.get("kernel"), "load": me.get("load"),
+              "last_reboot": me.get("last_reboot")}]
+    for b, p in (st.get("peers") or {}).items():
+        if b not in boxes_c:
+            continue
+        answered = set(p.get("tcp443") or [])
+        boxes.append({"id": b, "name": p.get("name") or names[b], "self": False,
+                      "up": not p.get("down_since"), "down_since": p.get("down_since"),
+                      "last_ok": p.get("last_ok"), "tcp443": bool(p.get("tcp443")),
+                      "addrs": [{"family": "IPv6" if ":" in a else "IPv4", "addr": a, "ok": a in answered}
+                                for a in (boxes_c[b].get("public") or [])],
+                      "partial": p.get("partial") or None, "partial_since": p.get("partial_since"),
+                      "tsping": p.get("tsping"), "ts_online": p.get("ts_online"),
+                      "do_status": p.get("do_status"), "do_checked": p.get("do_checked"),
+                      "checked": p.get("checked")})
+    quiet = [{"id": b, "name": names.get(b, b), "until": u, "by": (st.get("quiet_by") or {}).get(b)}
+             for b, u in (st.get("quiet") or {}).items() if b in boxes_c and u and parse(u) > now()]
+    out = {"version": VERSION, "last_run": st.get("last_run"), "cannot_judge": bool(st.get("cannot_judge")),
+           "auto_restart": bool(c.get("auto_restart")), "self_id": c.get("self"), "boxes": boxes,
+           "quiet": quiet, "names": names,
+           "pages": [{"id": b, "name": names.get(b, b), "url": u} for b, u in PAGES.items()]}
+    web = os.path.join(STATE_DIR, "web.json")
+    with open(web + ".tmp", "w") as f:
+        json.dump(out, f, indent=1)
+    os.chmod(web + ".tmp", 0o644)
+    os.replace(web + ".tmp", web)
 
 
 # ---------------------------------------------------------------- probes (no log lines on target)
@@ -228,7 +280,41 @@ def do_status(c, droplet_id):
 
 # ---------------------------------------------------------------- Pushover
 
+NOTIFY_HELPER = "/usr/local/sbin/dashboard-notify"
+
+
+def notify(c, level, title, body="", dry=False):
+    """A browser notice on the ropo.uk dashboard (ROP-393/ROP-390), alongside Pushover, never instead.
+
+    Only where the config sets "dashboard_notify": "prod" (or "dev" while testing) - so ropo.uk,
+    which has the dashboard; .net and FFC leave it out. A dry run prints instead; a sandbox run
+    (PEER_WATCH_STATE_DIR) goes to /dashboard-dev at most. Never fails its caller."""
+    mode = c.get("dashboard_notify", "off")
+    if mode not in ("dev", "prod"):
+        return
+    if dry:
+        print(f"--- DASHBOARD NOTICE (dry run, {level}): {title}" + (f" - {body}" if body else ""), flush=True)
+        return
+    if not os.path.exists(NOTIFY_HELPER):
+        return
+    cmd = [NOTIFY_HELPER, "--source", "peer-watch", "--level", level, "--title", title[:150],
+           "--url", "/peer-watch"] + (["--body", body[:500]] if body else [])
+    if mode == "dev" or "PEER_WATCH_STATE_DIR" in os.environ:
+        cmd.append("--dev")
+    if "PEER_WATCH_STATE_DIR" in os.environ:    # a sandbox run: say so (standing rule: tests say TESTING)
+        cmd[cmd.index("--title") + 1] = "TESTING: " + cmd[cmd.index("--title") + 1]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        if r.returncode != 0:
+            log(f"dashboard notice not delivered (exit {r.returncode}): {title}")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"dashboard notice not delivered ({type(e).__name__}): {title}")
+
+
 def pushover(c, title, message, priority=0, dry=False):
+    # every push is also a dashboard notice (ROP-393: "notifications for any changes as well as Pushover")
+    notify(c, "error" if priority >= 1 else ("ok" if re.search(r"back up|done$", title) else "info"),
+           title, message, dry)
     if dry:
         print(f"--- PUSHOVER (dry run, priority {priority})\n{title}\n{message}\n---", flush=True)
         return True
@@ -249,6 +335,7 @@ def pushover(c, title, message, priority=0, dry=False):
         if attempt == 1:
             time.sleep(5)
     log(f"pushover FAILED ({err}) after 2 tries: {title}")
+    notify(c, "error", f"Pushover could not be sent: {title}", f"peer-watch on {c['boxes'][c['self']]['name']} ({err}).", dry)
     return False
 
 
@@ -310,7 +397,9 @@ def cmd_run(dry):
         tcp = probe_tcp(box.get("public", []))
         # tailscale ping makes the target's tailscaled log a "disco: now using" line, so it runs
         # only when 443 fails, or every 15 min to keep the page's Tailscale column current.
-        need_tsp = box.get("tailscale") and (not tcp or parse(p.get("tsping_at")) is None
+        # v.5: also every run while the last ping failed, so a recovered path is seen at once (a failed
+        # ping writes nothing on the target, so this adds no log noise there)
+        need_tsp = box.get("tailscale") and (not tcp or p.get("tsping") is False or parse(p.get("tsping_at")) is None
                                              or t - parse(p["tsping_at"]) >= DO_CHECK_EVERY)
         if need_tsp:
             p["tsping"] = probe_tsping(box["tailscale"])
@@ -337,8 +426,11 @@ def cmd_run(dry):
     cannot_judge = all_down and not api_ok
     if cannot_judge and not st.get("cannot_judge"):
         log("cannot judge: no peer answers and DigitalOcean's API is unreachable - this box may be cut off; no alerts sent")
+        notify(c, "warning", f"{c['boxes'][me]['name']} cannot judge the other boxes",
+               "No peer answers and DigitalOcean's API is unreachable: this box may be cut off. No alerts are sent.", dry)
     if not cannot_judge and st.get("cannot_judge"):
         log("can judge again (network back)")
+        notify(c, "ok", f"{c['boxes'][me]['name']} can judge the other boxes again", "", dry)
     st["cannot_judge"] = cannot_judge
 
     for b, v in view.items():
@@ -363,6 +455,8 @@ def cmd_run(dry):
                 mins = int((t - parse(p["down_since"])).total_seconds() // 60)
                 how = "port 443" if p["tcp443"] else "Tailscale"
                 log(f"{name} is back ({how}) after {mins} min")
+                if not p.get("i_alerted"):
+                    notify(c, "ok", f"{name} is back after {mins} min", f"Answers again ({how}) at {uk(t)} UK.", dry)
                 if p.get("i_alerted"):          # only the box that sent the DOWN alert sends this
                     pushover(c, f"{name}: back up after {mins} min",
                              f"{name} answers again ({how}) at {uk(t)} UK, after {mins} min not answering. "
@@ -376,6 +470,9 @@ def cmd_run(dry):
             p["down_since"] = iso(t)
             p["alerted"] = p["i_alerted"] = False
             log(f"{name} not answering (port 443 and Tailscale); DigitalOcean: {p.get('do_status')}")
+            notify(c, "warning", f"{name} not answering",
+                   f"No answer on port 443 or Tailscale since {uk(t)} UK. DigitalOcean: {p.get('do_status')}. "
+                   f"A priority Pushover follows if it lasts {c['alert_after_min']} min.", dry)
             continue
         down = t - parse(p["down_since"])
         mins = int(down.total_seconds() // 60)
@@ -423,6 +520,15 @@ def cmd_run(dry):
                             + (f" ({' and '.join(fine)} fine)" if fine else ""))
             key.append([b, p["partial"]])
     changed = key != st.get("status_key", [])
+    before = {k[0] for k in st.get("status_key", []) if k[1] != "down"}
+    for b, v in view.items():
+        p = peers[b]
+        if v["up"] and p.get("partial") and b not in before:
+            notify(c, "warning", f"{p['name']} partly reachable",
+                   f"Not answering on {', '.join(p['partial'])} since {uk(parse(p['partial_since']))} UK "
+                   f"(seen by {c['boxes'][me]['name']}). It still answers on another path.", dry)
+        elif b in before and not p.get("partial") and v["up"]:
+            notify(c, "ok", f"{p['name']}: every path answers again", "", dry)
     if changed or t - (parse(st.get("heartbeat")) or datetime.min.replace(tzinfo=timezone.utc)) >= HEARTBEAT:
         st["heartbeat"] = iso(t)
         st["status_key"] = key
@@ -563,8 +669,10 @@ def cmd_quiet(box, minutes, by="hand", dry=False):
     lock.close()
     if minutes:
         log(f"quiet: no alert or restart for {name} until {uk(until)} UK (by {by})")
+        notify(c, "info", f"{name} quiet until {uk(until)} UK", f"No DOWN alert or restart for it until then (set by {by}).")
     else:
         log(f"quiet: cleared for {name} (by {by})")
+        notify(c, "info", f"{name}: quiet cleared", f"Cleared by {by}.")
     return until
 
 
