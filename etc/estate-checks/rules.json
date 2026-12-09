@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-09T08:12:09Z",
+ "generated": "2026-12-09T10:04:46Z",
  "box": "net",
  "rules": [
   {
@@ -41,7 +41,9 @@
   {
    "id": "net-peer-watch",
    "log": "/var/log/peer-watch.log",
-   "fail": "FAILED|Traceback"
+   "ok": "Z ok: ",
+   "fail": "FAILED|Traceback",
+   "warn": "Z WARNING: "
   },
   {
    "id": "net-reboot-manager",
