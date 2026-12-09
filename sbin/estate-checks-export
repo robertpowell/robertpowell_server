@@ -50,7 +50,7 @@ from zoneinfo import ZoneInfo
 
 sys.dont_write_bytecode = True
 
-VERSION = "2026-12-05.5"
+VERSION = "2026-12-09.1"
 STATE_DIR = "/var/lib/estate-checks"
 SNAPSHOT = os.path.join(STATE_DIR, "snapshot.json")
 STATE = os.path.join(STATE_DIR, "starts.json")
@@ -222,7 +222,13 @@ def cron_jobs(problems):
 def update_starts(state, problems):
     """Fold new 'CMD (...)' lines from cron's journal into state['starts']."""
     starts = state.setdefault("starts", {})
-    cmd = ["journalctl", "-u", "cron.service", "-o", "json", "--no-pager",
+    # Match cron's unit OR cron's own tag (ROP-396, 9 Dec 2026). journald finds a message's unit
+    # by reading the sender's cgroup; a job that exits at once ('test -e /run/systemd/system || ...')
+    # is gone before it looks, so its CMD line has no _SYSTEMD_UNIT and `-u cron.service` missed it:
+    # FFC's 03:10 e2scrub showed "missed" on 9 Dec although it ran. Every CMD line carries
+    # SYSLOG_IDENTIFIER=CRON. Replay over 8 days on all 3 boxes: no start lost, 63 gained.
+    # The --after-cursor pair must stay LAST: the retry below drops it with cmd[:-2].
+    cmd = ["journalctl", "_SYSTEMD_UNIT=cron.service", "+", "SYSLOG_IDENTIFIER=CRON", "-o", "json", "--no-pager",
            "--output-fields=MESSAGE,__REALTIME_TIMESTAMP"]
     cursor = state.get("cursor")
     if cursor:
