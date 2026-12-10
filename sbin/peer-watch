@@ -70,7 +70,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-VERSION = "2026-12-09.6"
+VERSION = "2026-12-10.8"
 CONF = os.environ.get("PEER_WATCH_CONF", "/etc/peer-watch.json")
 STATE_DIR = os.environ.get("PEER_WATCH_STATE_DIR", "/var/lib/peer-watch")
 STATE = os.path.join(STATE_DIR, "state.json")
@@ -222,8 +222,12 @@ def probe_tcp(addrs, port=443, timeout=5):
 
 
 def probe_tsping(ip):
+    # v.8 (10 Dec 2026): --until-direct=false. By default `tailscale ping` exits 1 ("direct
+    # connection not established") when its one pong came back through a DERP relay, so a box
+    # that answered was counted as not answering while an idle direct path was being rebuilt
+    # (.net -> ropo.uk, 10:22-10:26 UTC). Any pong, direct or relayed, proves the box is there.
     try:
-        p = subprocess.run(["tailscale", "ping", "-c", "1", "--timeout", "5s", ip],
+        p = subprocess.run(["tailscale", "ping", "-c", "1", "--until-direct=false", "--timeout", "5s", ip],
                            capture_output=True, text=True, timeout=10)
         return p.returncode == 0 and "pong" in p.stdout
     except (OSError, subprocess.TimeoutExpired):
