@@ -1,4 +1,4 @@
-/* peer-watch /servers page (ROP-393 v.6). Reads status.json (peer-watch's web.json, written every
+/* peer-watch /servers page (ROP-393 v.6; v.10 own tile). Reads status.json (peer-watch's web.json, written every
    2 minutes by root). Every value goes in with textContent: no innerHTML, no inline handlers. */
 (function () {
   'use strict';
@@ -56,6 +56,46 @@
   }
   function yesNo(v) { return v === true ? ['yes', 'yes'] : (v === false ? ['no', 'no'] : ['–', null]); }
 
+  /* v.10: this box's own tile gets the same rows as a peer's. A box cannot test its own addresses or
+     Tailscale ping from inside, so those rows come from how the OTHER boxes last reported seeing it
+     (their self.json, fetched every 15 min): "yes" if every box that reported says yes, else
+     "no (from X)". */
+  function fromOthers(seen, pick) {
+    var said = [], bad = [];
+    (seen || []).forEach(function (s) {
+      var v = s.view ? pick(s.view) : undefined;
+      if (typeof v === 'boolean') { said.push(s.name); if (!v) { bad.push(s.name); } }
+    });
+    if (!said.length) { return ['–', null]; }
+    return bad.length ? ['no (from ' + bad.join(', ') + ')', 'no'] : ['yes', 'yes'];
+  }
+  function seenState(s) {
+    if (!s.view) { return [s.version ? 'not reported (it runs peer-watch ' + s.version + ')' : 'not reported yet', null]; }
+    var when = s.at ? ' (' + ago(parse(s.at)) + ')' : '';
+    if (!s.view.up) { return ['not answering' + when, 'no']; }
+    if (s.view.partial) { return ['partly reachable' + when, 'warn']; }
+    return ['answering' + when, 'yes'];
+  }
+  function selfRows(t, b) {
+    (b.addrs || []).forEach(function (a) {
+      var yn = fromOthers(b.seen_by, function (v) {
+        var m = (v.addrs || []).filter(function (x) { return x.addr === a.addr; })[0];
+        return m ? m.ok : undefined;
+      });
+      row(t, a.family, yn[0], yn[1]);
+      t.appendChild(el('div', 'addr', a.addr));
+    });
+    var tp = fromOthers(b.seen_by, function (v) { return v.tsping; }), to = yesNo(b.ts_online);
+    row(t, 'Tailscale ping', tp[0], tp[1]);
+    row(t, 'Tailscale says online', to[0], to[1]);
+    row(t, 'DigitalOcean', (b.do_status || '–') + (b.do_checked ? ' (' + ago(parse(b.do_checked)) + ')' : ''));
+    (b.seen_by || []).forEach(function (s) {
+      var st = seenState(s);
+      row(t, 'Seen by ' + s.name, st[0], st[1]);
+      if (s.view && s.view.up && s.view.partial) { t.appendChild(el('div', 'note', 'Not on: ' + s.view.partial.join(', '))); }
+    });
+  }
+
   function markNav() {
     var links = document.querySelectorAll('nav a[data-host]');
     for (var i = 0; i < links.length; i++) {
@@ -99,7 +139,10 @@
       if (b.self) { head.appendChild(el('span', 'tag', 'this box')); }
       t.appendChild(head);
       if (b.self) {
+        // v.10: amber, like a peer's tile, when another box reports a path to this one failing
+        if ((b.seen_by || []).some(function (s) { return s.view && (!s.view.up || s.view.partial); })) { cls += ' partial'; }
         t.appendChild(el('div', 'state', 'Up'));
+        selfRows(t, b);
         facts(t, b, now);
       } else {
         if (!b.up) { cls += ' bad'; state = 'NOT ANSWERING since ' + ukTime(parse(b.down_since)) + ' UK'; }

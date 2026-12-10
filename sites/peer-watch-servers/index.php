@@ -70,7 +70,7 @@ function render_status(bool $canSignOut): void
 </header>
 <main>
   <div id="banner" class="banner" hidden></div>
-  <p class="about">The three droplets check each other every 2 minutes. This page shows how <strong id="me">this box</strong> sees the other two. If one stops answering for 10 minutes, a priority Pushover is sent. If this page will not load, try one of the other two.</p>
+  <p class="about">The three droplets check each other every 2 minutes. This page shows how <strong id="me">this box</strong> sees the other two, and on its own tile how the other two see it. If one stops answering for 10 minutes, a priority Pushover is sent. If this page will not load, try one of the other two.</p>
   <div id="tiles" class="tiles"></div>
   <section class="quiet">
     <h2>Quiet now</h2>

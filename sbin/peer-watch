@@ -56,6 +56,7 @@ Files: config /etc/peer-watch.json; state /var/lib/peer-watch/state.json; log
 Pushover env named in the config. Source: /root/peer-watch-common on ropo.uk.
 """
 import fcntl
+import gzip
 import json
 import os
 import re
@@ -70,7 +71,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-VERSION = "2026-12-10.9"
+VERSION = "2026-12-10.10"
 CONF = os.environ.get("PEER_WATCH_CONF", "/etc/peer-watch.json")
 STATE_DIR = os.environ.get("PEER_WATCH_STATE_DIR", "/var/lib/peer-watch")
 STATE = os.path.join(STATE_DIR, "state.json")
@@ -83,6 +84,11 @@ SELF_DIR = os.environ.get("PEER_WATCH_SELF_DIR") or (os.environ["PEER_WATCH_STAT
                                                     if os.environ.get("PEER_WATCH_STATE_DIR") else "/var/www/peer-watch-self")
 SELF_URL = os.environ.get("PEER_WATCH_SELF_URL", "https://{name}/peer-watch/self.json")   # tests: http://127.0.0.1:N/{id}.json
 SELF_FIELDS = ("name", "boot", "kernel", "load", "last_reboot", "version", "at")
+# v.10 (10 Dec 2026, RoPo: "the server you are on shows less about itself than about the others"):
+# self.json also carries how this box sees the other two ("sees"), so each page's own tile can show
+# how the OTHER boxes see it - reachability can only be judged from outside. Same audience as v.9.
+SEES_BOOL = ("up", "tsping", "ts_online")
+SEES_TIME = ("last_ok", "checked", "partial_since")
 UK = ZoneInfo("Europe/London")
 ACTIONS = ("power_off", "power_on", "power_cycle", "shutdown", "restart")
 DO_CHECK_EVERY = timedelta(minutes=15)
@@ -183,6 +189,7 @@ def write_self(st):
         return
     out = {k: me.get(k) for k in SELF_FIELDS if k != "at"}
     out["at"] = st.get("last_run")
+    out["sees"] = sees_view(st)
     os.makedirs(SELF_DIR, mode=0o755, exist_ok=True)
     path = os.path.join(SELF_DIR, "self.json")
     with open(path + ".tmp", "w") as f:
@@ -191,15 +198,51 @@ def write_self(st):
     os.replace(path + ".tmp", path)
 
 
-def fetch_self(b, box):
+def sees_view(st):
+    """v.10: this box's view of each peer, for self.json (what its own page's peer tiles show)."""
+    c = load_conf()
+    out = {}
+    for b, p in (st.get("peers") or {}).items():
+        if b not in c["boxes"] or b == c["self"]:
+            continue
+        answered = set(p.get("tcp443") or [])
+        out[b] = {"up": not p.get("down_since"), "partial": p.get("partial") or None,
+                  "partial_since": p.get("partial_since") if p.get("partial") else None,
+                  "addrs": [{"family": "IPv6" if ":" in a else "IPv4", "addr": a, "ok": a in answered}
+                            for a in (c["boxes"][b].get("public") or [])],
+                  "tsping": p.get("tsping"), "ts_online": p.get("ts_online"),
+                  "last_ok": p.get("last_ok"), "checked": p.get("checked")}
+    return out
+
+
+def clean_sees(v, my_public):
+    """v.10: a peer's view of THIS box, from its self.json -> a small dict of known, typed fields, or None.
+    Display only. Addresses are kept only if they are this box's own (from the config)."""
+    if not isinstance(v, dict):
+        return None
+    out = {k: v[k] for k in SEES_BOOL if isinstance(v.get(k), bool)}
+    for k in SEES_TIME:
+        try:
+            out[k] = iso(parse(v.get(k))) if v.get(k) else None
+        except (TypeError, ValueError):
+            out[k] = None
+    part = v.get("partial")
+    out["partial"] = [str(x)[:80] for x in part[:6]] if isinstance(part, list) and part else None
+    out["addrs"] = [{"family": "IPv6" if ":" in a["addr"] else "IPv4", "addr": a["addr"], "ok": a["ok"]}
+                    for a in (v.get("addrs") or [])[:6]
+                    if isinstance(a, dict) and a.get("addr") in my_public and isinstance(a.get("ok"), bool)]
+    return out if "up" in out else None
+
+
+def fetch_self(b, box, me_id=None, my_public=()):
     """v.9: a peer's self.json -> (facts or None, error or None). One GET, 5 s, TLS verified.
     Only display: never part of up/down. Values are capped and typed, and the pages show them as text."""
     url = SELF_URL.format(name=box["name"], id=b)
     req = urllib.request.Request(url, headers={"User-Agent": f"peer-watch/{VERSION} (internal monitoring)"})
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
-            raw = r.read(8193)
-        if len(raw) > 8192:
+            raw = r.read(16385)
+        if len(raw) > 16384:
             return None, "answer too large"
         d = json.loads(raw)
         if not isinstance(d, dict):
@@ -207,6 +250,10 @@ def fetch_self(b, box):
         out = {k: str(d[k])[:300] for k in SELF_FIELDS if d.get(k) is not None}
         if not parse(out.get("boot")):
             return None, "no boot time in the answer"
+        if me_id and isinstance(d.get("sees"), dict):          # v.10; a v.9 peer sends none
+            seen = clean_sees(d["sees"].get(me_id), set(my_public))
+            if seen:
+                out["sees_me"] = seen
         return out, None
     except urllib.error.HTTPError as e:
         return None, f"HTTP {e.code}"
@@ -228,9 +275,22 @@ def write_web(st):
     boxes_c = c.get("boxes", {})
     names = {b: (boxes_c.get(b) or {}).get("name", b) for b in boxes_c}
     me = st.get("self") or {}
-    boxes = [{"id": c.get("self"), "name": me.get("name") or names.get(c.get("self")), "self": True, "up": True,
+    my_id = c.get("self")
+    # v.10: what this box can say about itself (its addresses are listed, not tested: only a peer can
+    # test them), plus how each peer last reported seeing it (from that peer's self.json)
+    seen_by = []
+    for b, p in (st.get("peers") or {}).items():
+        if b in boxes_c and b != my_id:
+            r = p.get("remote") or {}
+            seen_by.append({"id": b, "name": p.get("name") or names[b], "at": r.get("at"),
+                            "view": r.get("sees_me"), "version": r.get("version")})
+    boxes = [{"id": my_id, "name": me.get("name") or names.get(my_id), "self": True, "up": True,
               "boot": me.get("boot"), "kernel": me.get("kernel"), "load": me.get("load"),
-              "last_reboot": me.get("last_reboot"), "version": me.get("version")}]
+              "last_reboot": me.get("last_reboot"), "version": me.get("version"),
+              "addrs": [{"family": "IPv6" if ":" in a else "IPv4", "addr": a, "ok": None}
+                        for a in ((boxes_c.get(my_id) or {}).get("public") or [])],
+              "ts_online": me.get("ts_online"), "do_status": me.get("do_status"),
+              "do_checked": me.get("do_checked"), "seen_by": seen_by}]
     for b, p in (st.get("peers") or {}).items():
         if b not in boxes_c:
             continue
@@ -287,12 +347,16 @@ def probe_tsping(ip):
 
 
 def ts_online():
-    """{tailscale_ip: Online} from the control plane; {} if tailscale is unavailable."""
+    """{tailscale_ip: Online} from the control plane, this box's own IPs included (v.10);
+    {} if tailscale is unavailable."""
     try:
         p = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10)
         d = json.loads(p.stdout)
-        return {ip: bool(peer.get("Online")) for peer in (d.get("Peer") or {}).values()
-                for ip in peer.get("TailscaleIPs", [])}
+        out = {ip: bool(peer.get("Online")) for peer in (d.get("Peer") or {}).values()
+               for ip in peer.get("TailscaleIPs", [])}
+        me = d.get("Self") or {}
+        out.update({ip: bool(me.get("Online")) for ip in me.get("TailscaleIPs", [])})
+        return out
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
 
@@ -402,15 +466,20 @@ def self_info():
     up = float(open("/proc/uptime").read().split()[0])
     boot = datetime.now(timezone.utc) - timedelta(seconds=up)
     last_reboot_line = None
-    for path in ("/var/log/reboot-manager.log", "/var/log/ffc-reboot-manager.log"):
-        try:
-            with open(path) as f:
-                lines = [l.rstrip() for l in f if re.search(r"rebooting:|post-boot:|REBOOT HUNG", l)]
+    # v.10: the current log, then the rotated ones newest first (FFC's showed "-" after a rotation)
+    for base in ("/var/log/reboot-manager.log", "/var/log/ffc-reboot-manager.log"):
+        for path in [base, base + ".1"] + [f"{base}.{n}.gz" for n in range(2, 8)]:
+            try:
+                opener = gzip.open if path.endswith(".gz") else open
+                with opener(path, "rt", errors="replace") as f:
+                    lines = [l.rstrip() for l in f if re.search(r"rebooting:|post-boot:|REBOOT HUNG", l)]
+            except OSError:
+                continue
             if lines:
                 last_reboot_line = lines[-1][:300]
                 break
-        except OSError:
-            pass
+        if last_reboot_line:
+            break
     return {"boot": iso(boot), "uptime_s": int(up), "kernel": os.uname().release,
             "load": open("/proc/loadavg").read().split()[0], "last_reboot": last_reboot_line}
 
@@ -477,7 +546,7 @@ def cmd_run(dry):
         # v.9: the peer's own facts, every 15 min while its port 443 answers (one access-log line on the
         # target each time; a failed try is not repeated before the next 15 min, so it cannot flood a log)
         if tcp and (parse(p.get("remote_try_at")) is None or t - parse(p["remote_try_at"]) >= DO_CHECK_EVERY):
-            facts, err = fetch_self(b, box)
+            facts, err = fetch_self(b, box, me, c["boxes"][me].get("public") or [])
             p["remote_try_at"] = iso(t)
             p["remote_error"] = err
             if facts:
@@ -604,7 +673,15 @@ def cmd_run(dry):
             parts = [f"{peers[b]['name']} {'up' if v['up'] else 'DOWN'}" for b, v in view.items()]
             log(f"ok: {', '.join(parts)}{' - every path answers again' if changed else ''} {tail}")
 
-    st["self"] = dict(self_info(), name=c["boxes"][me]["name"], version=VERSION)
+    # v.10: this box's own DigitalOcean status (every 15 min, display only) and Tailscale flag
+    prev = st.get("self") or {}
+    own = {k: prev.get(k) for k in ("do_status", "do_checked")}
+    if c["boxes"][me].get("droplet_id") and (parse(own.get("do_checked")) is None
+                                             or t - parse(own["do_checked"]) >= DO_CHECK_EVERY):
+        _, own["do_status"] = do_status(c, c["boxes"][me]["droplet_id"])
+        own["do_checked"] = iso(t)
+    st["self"] = dict(self_info(), name=c["boxes"][me]["name"], version=VERSION,
+                      ts_online=online.get(c["boxes"][me].get("tailscale")), **own)
     st["last_run"] = iso(t)
     if not dry or "PEER_WATCH_STATE_DIR" in os.environ:
         save_state(st)
