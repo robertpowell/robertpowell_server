@@ -37,6 +37,17 @@
   function ordered(boxes) {
     return (boxes || []).slice().sort(function (a, b) { return ORDER.indexOf(a.id) - ORDER.indexOf(b.id); });
   }
+  // v.9: the same facts for every box - this one's from its own run, a peer's from its self.json
+  function facts(t, f, now) {
+    var boot = parse(f.boot);
+    row(t, 'Last booted', boot ? rel(now - boot.getTime()) : '–');
+    row(t, 'Booted at', boot ? ukTime(boot) + ' UK' : '–');
+    row(t, 'Kernel', f.kernel || '–');
+    row(t, 'Load', f.load || '–');
+    row(t, "Reboot manager's last entry", f.last_reboot || '–');
+    row(t, 'peer-watch', f.version || '–');
+  }
+
   function row(parent, label, value, cls) {
     var r = el('div', 'row');
     r.appendChild(el('span', null, label));
@@ -88,13 +99,8 @@
       if (b.self) { head.appendChild(el('span', 'tag', 'this box')); }
       t.appendChild(head);
       if (b.self) {
-        var boot = parse(b.boot);
         t.appendChild(el('div', 'state', 'Up'));
-        row(t, 'Last booted', boot ? rel(now - boot.getTime()) : '–');
-        row(t, 'Booted at', ukTime(boot) + ' UK');
-        row(t, 'Kernel', b.kernel || '–');
-        row(t, 'Load', b.load || '–');
-        row(t, 'Last reboot entry', b.last_reboot || '–');
+        facts(t, b, now);
       } else {
         if (!b.up) { cls += ' bad'; state = 'NOT ANSWERING since ' + ukTime(parse(b.down_since)) + ' UK'; }
         else if (b.partial) { cls += ' partial'; state = 'Partly reachable'; }
@@ -115,6 +121,16 @@
         row(t, 'Tailscale says online', to[0], to[1]);
         row(t, 'DigitalOcean', (b.do_status || '–') + (b.do_checked ? ' (' + ago(parse(b.do_checked)) + ')' : ''));
         row(t, 'Last answered', ago(parse(b.last_ok)));
+        if (b.remote) {
+          facts(t, b.remote, now);
+          row(t, 'Details from', ago(parse(b.remote_at)));
+        }
+        if (b.remote_error) {
+          t.appendChild(el('div', 'note', (b.remote ? 'Latest fetch of its details failed: ' : 'Its details are not available: ')
+            + b.remote_error));
+        } else if (!b.remote) {
+          row(t, 'Details', 'not fetched yet');
+        }
       }
       t.className = cls;
       tiles.appendChild(t);
