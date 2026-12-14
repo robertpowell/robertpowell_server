@@ -7,8 +7,9 @@
 // web server cannot read its hash. Three wrong PINs and the link stops working.
 // The PIN field carries data-1p-ignore (and the LastPass / Bitwarden / Dashlane equivalents) so password
 // managers do not offer to save or update it as the site's password (14 Dec 2026, RoPo).
-// It is type="text" masked by CSS (.pin, -webkit-text-security in commit.css), not type="password": 1Password
-// still offered "update password" for a password-type field even with data-1p-ignore (14 Dec 2026). No cookies, no scripts, not tracked.
+// It is a plain text field named "code" under a "Code" label, digits visible: 1Password offered "update
+// password" for type="password" even with data-1p-ignore, and again for a text field masked with dots
+// by CSS (14 Dec 2026). Anything that looks like a password makes it ask. The request file still says "pin". No cookies, no scripts, not tracked.
 const CA_STATE = '/var/lib/commit-alert';
 
 // Styles live in commit.css, never in the page: ropo.uk's vhost sends "style-src 'self'" and
@@ -55,7 +56,7 @@ if ($want !== '' && !hash_equals($want, strtolower((string)($_SERVER['HTTP_HOST'
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $live) {
     $msg = trim(preg_replace('/[\x00-\x1f\x7f]+/', ' ', (string)($_POST['message'] ?? '')));
     $msg = mb_substr($msg, 0, 200);
-    $pin = (string)($_POST['pin'] ?? '');
+    $pin = (string)($_POST['code'] ?? $_POST['pin'] ?? '');   // 'pin' = pages from before 14 Dec 2026
     // ROP-400: the Deploy button (only where commit-alert offers one). Anything else is a commit.
     $action = (string)($_POST['action'] ?? '') === 'deploy' ? 'deploy' : 'commit';
     if (!preg_match('/^\d{4,12}$/', $pin)) { $pin = ''; }
@@ -127,8 +128,8 @@ $allGreen = $deploys && !in_array(false, array_map(fn($d) => !empty($d['green'])
   <form method="post" action="/commit/">
     <input type="hidden" name="t" value="<?= h($token) ?>">
     <input type="hidden" name="action" value="deploy">
-    <div class="section-title">PIN</div>
-    <input type="text" class="pin" name="pin" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
+    <div class="section-title">Code</div>
+    <input type="text" name="code" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
     <button type="submit">Deploy to <?= h(implode(', ', array_map(fn($d) => (string)($d['name'] ?? ''), $deploys))) ?></button>
   </form>
   <p><small>Deploys exactly <?= h(implode(', ', array_map(fn($d) => substr((string)($d['target'] ?? ''), 0, 7), $deploys))) ?>. If GitHub moves on before you press, nothing is deployed and a new link is sent. The deploy checks for a green test run again itself.<?= $commitWork ? ' This link works once: after one button, a new link comes for whatever is left.' : '' ?></small></p>
@@ -138,8 +139,8 @@ $allGreen = $deploys && !in_array(false, array_map(fn($d) => !empty($d['green'])
     <input type="hidden" name="t" value="<?= h($token) ?>">
     <div class="section-title">Commit message</div>
     <textarea name="message" maxlength="200" required><?= h($pending['message']) ?></textarea>
-    <div class="section-title">PIN</div>
-    <input type="text" class="pin" name="pin" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
+    <div class="section-title">Code</div>
+    <input type="text" name="code" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
     <button type="submit">Commit and push</button>
   </form>
   <p><small>Commits whatever has changed at the moment you press the button. This link works once and expires 24 hours after the alert.</small></p>
