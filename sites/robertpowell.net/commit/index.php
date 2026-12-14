@@ -19,7 +19,9 @@ header('X-Robots-Tag: noindex, nofollow');
 
 function not_found(): never {
     http_response_code(404);
-    header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'");
+    // The site's own 404 page, under a policy with no 'unsafe-inline' (14 Dec 2026, ROP-400): a 404
+    // page that needs inline styles is fixed in that page, never by loosening this.
+    header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     @readfile(($_SERVER['DOCUMENT_ROOT'] ?? '') . '/404.html');
     exit;
 }
@@ -50,16 +52,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $live) {
     $msg = trim(preg_replace('/[\x00-\x1f\x7f]+/', ' ', (string)($_POST['message'] ?? '')));
     $msg = mb_substr($msg, 0, 200);
     $pin = (string)($_POST['pin'] ?? '');
+    // ROP-400: the Deploy button (only where commit-alert offers one). Anything else is a commit.
+    $action = (string)($_POST['action'] ?? '') === 'deploy' ? 'deploy' : 'commit';
     if (!preg_match('/^\d{4,12}$/', $pin)) { $pin = ''; }
     $fails = (int)($pending['fails'] ?? 0);
     $name = bin2hex(random_bytes(8)) . '.json';
     $tmp = CA_STATE . '/tmp/' . $name;   // written here first, then renamed, so root never reads half a file
-    if (@file_put_contents($tmp, json_encode(['token' => $token, 'pin' => $pin, 'message' => $msg])) === false
+    if (@file_put_contents($tmp, json_encode(['token' => $token, 'pin' => $pin, 'message' => $msg, 'action' => $action])) === false
         || !@rename($tmp, CA_STATE . '/requests/' . $name)) {
         http_response_code(500);
-        exit('Could not queue the commit. Nothing was changed.');
+        exit('Could not queue the request. Nothing was changed.');
     }
-    header('Location: /commit/?t=' . $token . '&w=1&f=' . $fails, true, 303);
+    header('Location: /commit/?t=' . $token . '&w=1&f=' . $fails . ($action === 'deploy' ? '&a=d' : ''), true, 303);
     exit;
 }
 
@@ -68,18 +72,32 @@ $seen = (int)($_GET['f'] ?? 0);
 $wrong = !$done && isset($_GET['w']) && $fails > $seen;      // root has rejected the PIN just sent
 $waiting = $running || (!$done && isset($_GET['w']) && !$wrong);
 $tries = min(40, max(0, (int)($_GET['n'] ?? 0)));
+// ROP-400: deploy waiting (pending) or done (result). Absent on boxes without a "deploy" setting.
+$deploys = $live ? array_values(array_filter((array)($pending['deploy'] ?? []), 'is_array')) : [];
+$deploying = ($running && ($result['action'] ?? '') === 'deploy') || (($_GET['a'] ?? '') === 'd');
+$a = $deploying ? '&amp;a=d' : '';
+$commitWork = !empty($pending['dirty']) || !empty($pending['ahead']) || !empty($pending['live']);
+$allGreen = $deploys && !in_array(false, array_map(fn($d) => !empty($d['green']), $deploys), true);
 ?><!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<?php if ($waiting && $tries < 40): ?><meta http-equiv="refresh" content="3;url=/commit/?t=<?= h($token) ?>&amp;w=1&amp;f=<?= $seen ?>&amp;n=<?= $tries + 1 ?>"><?php endif; ?>
-<title>Commit</title>
+<?php if ($waiting && $tries < 40): ?><meta http-equiv="refresh" content="3;url=/commit/?t=<?= h($token) ?>&amp;w=1&amp;f=<?= $seen ?>&amp;n=<?= $tries + 1 ?><?= $a ?>"><?php endif; ?>
+<title><?= $deploys && !$commitWork ? 'Deploy' : 'Commit' ?></title>
 <?php foreach ((array)($theme['css'] ?? []) as $sheet): ?><link rel="stylesheet" href="<?= h($sheet) ?>">
 <?php endforeach; ?><link rel="stylesheet" href="/commit/commit.css?v=<?= (int)@filemtime(__DIR__ . '/commit.css') ?>"></head><body><div class="container">
 <div class="header"><?php if (!empty($theme['logo'])): ?><img src="<?= h($theme['logo']) ?>" alt=""><?php endif; ?>
-<h1>Commit</h1><p><?= h($want) ?> server</p></div>
+<h1><?= $deploys && !$commitWork ? 'Deploy' : 'Commit' ?></h1><p><?= h($want) ?> server</p></div>
 <main>
-<?php if ($done): ?>
+<?php if ($done && ($result['action'] ?? '') === 'deploy'): ?>
+  <?php if ($result['ok']): ?>
+    <div class="box <?= empty($result['warning']) ? 'ok' : 'wait' ?>"><strong>Deployed: <?= h($result['head']) ?></strong><br><?= empty($result['warning']) ? 'Prod and GitHub now match.' : 'Prod and GitHub match, but the deploy reported a warning: see the output.' ?></div>
+  <?php else: ?>
+    <div class="box bad"><strong>Nothing was deployed, or the deploy did not complete.</strong><?php if (!empty($result['left'])): ?><br>Still out of sync: <?= h($result['left']) ?><?php endif; ?></div>
+  <?php endif; ?>
+  <div class="section-title">Deploy</div><p><?= h($result['message']) ?></p>
+  <div class="section-title">Output</div><pre><?= h($result['output']) ?></pre>
+<?php elseif ($done): ?>
   <?php if ($result['ok']): ?>
     <div class="box ok"><strong>Committed and pushed<?= $result['head'] !== '' ? ': ' . h($result['head']) : '' ?></strong><br>The box and GitHub now match.</div>
   <?php else: ?>
@@ -88,14 +106,30 @@ $tries = min(40, max(0, (int)($_GET['n'] ?? 0)));
   <div class="section-title">Message</div><p><?= h($result['message']) ?></p>
   <div class="section-title">Output</div><pre><?= h($result['output']) ?></pre>
 <?php elseif ($waiting): ?>
-  <div class="box wait"><strong>Committing...</strong><br><?= $tries < 40 ? 'This page refreshes by itself.' : 'This is taking longer than expected. A Pushover will follow with the outcome.' ?></div>
+  <div class="box wait"><strong><?= $deploying ? 'Deploying...' : 'Committing...' ?></strong><br><?= $tries < 40 ? 'This page refreshes by itself.' : 'This is taking longer than expected. A Pushover will follow with the outcome.' ?></div>
 <?php else: ?>
-  <?php if ($wrong): ?><div class="box bad"><strong>Wrong PIN.</strong> <?= max(0, 3 - $fails) ?> attempt<?= 3 - $fails === 1 ? '' : 's' ?> left before this link stops working. Nothing was committed.</div><?php endif; ?>
+  <?php if ($wrong): ?><div class="box bad"><strong>Wrong PIN.</strong> <?= max(0, 3 - $fails) ?> attempt<?= 3 - $fails === 1 ? '' : 's' ?> left before this link stops working. Nothing was <?= $deploying ? 'deployed' : 'committed' ?>.</div><?php endif; ?>
   <p class="sub"><?= h($pending['summary']) ?>. Checked <?= h(date('H:i', (int)$pending['created'])) ?> UTC.</p>
-  <?php if (!empty($pending['behind'])): ?><div class="box wait">GitHub is <?= (int)$pending['behind'] ?> commit(s) ahead of this box. They are pulled in first; if that cannot be done cleanly nothing is committed.</div><?php endif; ?>
+  <?php if (!empty($pending['behind'])): ?><div class="box wait">GitHub has <?= (int)$pending['behind'] ?> commit(s) this box does not. This page never pulls them in, so a push from here fails until they are pulled by hand.</div><?php endif; ?>
   <?php if (!empty($pending['live'])): ?><div class="section-title">Live files that differ from the checkout</div><ul><?php foreach ($pending['live'] as $f): ?><li><?= h($f) ?></li><?php endforeach; ?></ul><?php endif; ?>
   <?php if (!empty($pending['dirty'])): ?><div class="section-title">Changed files (M changed, ?? new, D deleted)</div><ul><?php foreach ($pending['dirty'] as $f): ?><li><?= h($f) ?></li><?php endforeach; ?></ul><?php endif; ?>
   <?php if (!empty($pending['ahead'])): ?><div class="section-title">Not pushed</div><p><?= (int)$pending['ahead'] ?> commit(s) waiting to go to GitHub.</p><?php endif; ?>
+<?php foreach ($deploys as $d): ?>
+  <div class="section-title">Waiting to deploy: <?= h((string)($d['name'] ?? '')) ?></div>
+  <ul><?php foreach ((array)($d['commits'] ?? []) as $c): ?><li><?= h((string)$c) ?></li><?php endforeach; ?></ul>
+  <div class="box <?= !empty($d['green']) ? 'ok' : 'bad' ?> gap"><?= !empty($d['green']) ? '<strong>Green.</strong> ' : '<strong>Not green: no Deploy button.</strong> ' ?><?= h((string)($d['check'] ?? '')) ?><?php if (empty($d['green'])): ?><br>Once dev's test run for this exact commit is green, the next 17:00 alert offers the button (or run <code>commit-alert check --now</code>).<?php endif; ?></div>
+<?php endforeach; ?>
+<?php if ($allGreen): ?>
+  <form method="post" action="/commit/">
+    <input type="hidden" name="t" value="<?= h($token) ?>">
+    <input type="hidden" name="action" value="deploy">
+    <div class="section-title">PIN</div>
+    <input type="password" name="pin" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" required>
+    <button type="submit">Deploy to <?= h(implode(', ', array_map(fn($d) => (string)($d['name'] ?? ''), $deploys))) ?></button>
+  </form>
+  <p><small>Deploys exactly <?= h(implode(', ', array_map(fn($d) => substr((string)($d['target'] ?? ''), 0, 7), $deploys))) ?>. If GitHub moves on before you press, nothing is deployed and a new link is sent. The deploy checks for a green test run again itself.<?= $commitWork ? ' This link works once: after one button, a new link comes for whatever is left.' : '' ?></small></p>
+<?php endif; ?>
+<?php if ($commitWork || !$deploys): ?>
   <form method="post" action="/commit/">
     <input type="hidden" name="t" value="<?= h($token) ?>">
     <div class="section-title">Commit message</div>
@@ -105,5 +139,6 @@ $tries = min(40, max(0, (int)($_GET['n'] ?? 0)));
     <button type="submit">Commit and push</button>
   </form>
   <p><small>Commits whatever has changed at the moment you press the button. This link works once and expires 24 hours after the alert.</small></p>
+<?php endif; ?>
 <?php endif; ?>
 </main></div></body></html>

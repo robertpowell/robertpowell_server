@@ -16,3 +16,5 @@ button{width:100%;margin-top:12px;padding:14px;font:600 17px/1 inherit;color:#ff
 .ok{background:#dcfce7;color:#14532d}.bad{background:#fee2e2;color:#7f1d1d}.wait{background:#fef9c3;color:#713f12}
 pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;background:#f8fafc;padding:10px;border-radius:8px}
 small{color:#64748b}
+/* ROP-400 deploy section (only where "deploy" is set): the green / not-green line under the commits. */
+.box.gap{margin-top:12px}
