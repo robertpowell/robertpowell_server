@@ -6,7 +6,9 @@
 // checks the token AND the PIN and runs commit-live.sh. The PIN is never checked here: the
 // web server cannot read its hash. Three wrong PINs and the link stops working.
 // The PIN field carries data-1p-ignore (and the LastPass / Bitwarden / Dashlane equivalents) so password
-// managers do not offer to save or update it as the site's password (14 Dec 2026, RoPo). No cookies, no scripts, not tracked.
+// managers do not offer to save or update it as the site's password (14 Dec 2026, RoPo).
+// It is type="text" masked by CSS (.pin, -webkit-text-security in commit.css), not type="password": 1Password
+// still offered "update password" for a password-type field even with data-1p-ignore (14 Dec 2026). No cookies, no scripts, not tracked.
 const CA_STATE = '/var/lib/commit-alert';
 
 // Styles live in commit.css, never in the page: ropo.uk's vhost sends "style-src 'self'" and
@@ -126,7 +128,7 @@ $allGreen = $deploys && !in_array(false, array_map(fn($d) => !empty($d['green'])
     <input type="hidden" name="t" value="<?= h($token) ?>">
     <input type="hidden" name="action" value="deploy">
     <div class="section-title">PIN</div>
-    <input type="password" name="pin" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
+    <input type="text" class="pin" name="pin" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
     <button type="submit">Deploy to <?= h(implode(', ', array_map(fn($d) => (string)($d['name'] ?? ''), $deploys))) ?></button>
   </form>
   <p><small>Deploys exactly <?= h(implode(', ', array_map(fn($d) => substr((string)($d['target'] ?? ''), 0, 7), $deploys))) ?>. If GitHub moves on before you press, nothing is deployed and a new link is sent. The deploy checks for a green test run again itself.<?= $commitWork ? ' This link works once: after one button, a new link comes for whatever is left.' : '' ?></small></p>
@@ -137,7 +139,7 @@ $allGreen = $deploys && !in_array(false, array_map(fn($d) => !empty($d['green'])
     <div class="section-title">Commit message</div>
     <textarea name="message" maxlength="200" required><?= h($pending['message']) ?></textarea>
     <div class="section-title">PIN</div>
-    <input type="password" name="pin" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
+    <input type="text" class="pin" name="pin" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
     <button type="submit">Commit and push</button>
   </form>
   <p><small>Commits whatever has changed at the moment you press the button. This link works once and expires 24 hours after the alert.</small></p>

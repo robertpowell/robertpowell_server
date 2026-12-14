@@ -18,3 +18,7 @@ pre{white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Menlo,
 small{color:#64748b}
 /* ROP-400 deploy section (only where "deploy" is set): the green / not-green line under the commits. */
 .box.gap{margin-top:12px}
+
+/* PIN box: a text field masked with dots, not type="password", so password managers never offer to
+   save or update it (14 Dec 2026). Chrome, Edge, Safari, Firefox 114+. */
+.pin{-webkit-text-security:disc}
