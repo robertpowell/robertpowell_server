@@ -50,16 +50,16 @@
     "zoho.com": "Zoho",
     "zoho.eu": "Zoho",
     "mail.ru": "Mail.ru",
-    "robertpowell.co": "this box",
-    "robertpowell.com": "this box",
-    "robertpowell.net": "this box",
-    "robertpowell.org": "this box",
-    "rpowell.co.uk": "this box",
-    "ultrasecret.net": "this box",
-    "highlyconfidential.co.uk": "this box",
-    "ittybit.co.uk": "this box",
-    "jopowell.net": "this box",
-    "oliverpowell.com": "this box"
+    "robertpowell.co": "own domain",
+    "robertpowell.com": "own domain",
+    "robertpowell.net": "own domain",
+    "robertpowell.org": "own domain",
+    "rpowell.co.uk": "own domain",
+    "ultrasecret.net": "own domain",
+    "highlyconfidential.co.uk": "own domain",
+    "ittybit.co.uk": "own domain",
+    "jopowell.net": "own domain",
+    "oliverpowell.com": "own domain"
   },
   "expected": [
     {
