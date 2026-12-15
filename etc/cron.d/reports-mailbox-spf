@@ -1,0 +1,2 @@
+# Reports mailbox: refresh the list of servers each domain allows to send (read from SPF), for the dashboard.
+40 6 * * * root /usr/local/lib/reports-mailbox/spf-snapshot.py

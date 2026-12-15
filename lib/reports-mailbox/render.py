@@ -5,12 +5,14 @@ Runs in the same sandbox as the parser (no network, unprivileged). The page is p
 one stylesheet and no scripts; every value that came from a message is HTML-escaped and shown
 as text only. Apache serves it behind an address restriction and a login.
 """
-import html, json, os, sqlite3, sys, time, zlib
+import html, ipaddress, json, os, sqlite3, sys, time, zlib
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 BASE = "/var/lib/reports-mailbox"
 CONF = "/etc/reports-mailbox/config.json"
+AUTH = "/etc/reports-mailbox/authorised.json"      # written daily by spf-snapshot.py
+GEO = "/var/lib/site-visitor-report/geo"           # local GeoLite2 files, no lookups leave the box
 DB = BASE + "/reports.db"
 OUT = "/var/www/reports.robertpowell.co/public_html"
 UK = ZoneInfo("Europe/London")
@@ -106,6 +108,61 @@ def tile(label, value, sub):
         e(label), e(value), sub)
 
 
+def load_authorised():
+    """domain -> list of networks its SPF record allows. Empty if the snapshot is missing."""
+    try:
+        with open(AUTH) as f:
+            doms = json.load(f)["domains"]
+    except (OSError, ValueError, KeyError):
+        return None
+    out = {}
+    for d, nets in doms.items():
+        out[d] = []
+        for n in nets:
+            try:
+                out[d].append(ipaddress.ip_network(n, strict=False))
+            except ValueError:
+                pass
+    return out
+
+
+def is_ours(auth, domain, ip):
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a.version == n.version and a in n for n in auth.get(domain, ()))
+
+
+class Geo:
+    """Who runs the network an address is on, and where, from the box's local GeoLite2 files."""
+    def __init__(self):
+        self.asn = self.city = None
+        try:
+            import maxminddb
+            self.asn = maxminddb.open_database(GEO + "/GeoLite2-ASN.mmdb")
+            self.city = maxminddb.open_database(GEO + "/GeoLite2-City.mmdb")
+        except Exception:
+            pass
+
+    def where(self, ip):
+        org = country = ""
+        try:
+            if self.asn:
+                org = (self.asn.get(ip) or {}).get("autonomous_system_organization", "")
+            if self.city:
+                country = ((self.city.get(ip) or {}).get("country") or {}).get("names", {}).get("en", "")
+        except Exception:
+            pass
+        return ", ".join(x for x in (org, country) if x) or "unknown"
+
+
+def did(counts):
+    """{'reject': 3, 'none': 1} -> 'rejected 3, delivered 1'"""
+    names = {"reject": "rejected", "quarantine": "sent to spam", "none": "delivered"}
+    return ", ".join("%s %d" % (names.get(k, k), v) for k, v in sorted(counts.items(), key=lambda x: -x[1]))
+
+
 def main():
     now = int(time.time())
     with open(CONF) as f:
@@ -146,18 +203,6 @@ def main():
            "FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report WHERE r.date_end>?" % FAIL, d7)[0]
     tl = q("SELECT coalesce(sum(p.ok),0), coalesce(sum(p.failed),0) FROM tls_policies p JOIN tls_reports r "
            "ON r.id=p.report WHERE r.date_end>?", d7)[0]
-    attention = overdue + quar7 + (1 if dm[1] else 0) + (1 if tl[1] else 0)
-    tiles = [
-        tile("Needs attention", attention, pill("good", "Nothing outstanding") if not attention else pill("bad", "See the sections below")),
-        tile("Mail, last 24 hours", acc24 + drop24, "%d accepted, %d recorded and dropped" % (acc24, drop24)),
-        tile("DMARC, last 7 days", "%d" % dm[0] if dm[0] else "0",
-             ("messages reported; " + (pill("bad", "%d failed both checks" % dm[1]) if dm[1] else pill("good", "all passed")))
-             if dm[0] else "no reports received yet"),
-        tile("TLS delivery, last 7 days", "%d" % (tl[0] + tl[1]),
-             ("sessions reported; " + (pill("bad", "%d failed" % tl[1]) if tl[1] else pill("good", "none failed")))
-             if tl[0] + tl[1] else "no reports received yet"),
-    ]
-
     # ---- DMARC
     dmarc_dom = [(d, n, tot or 0, (tot or 0) - (bad or 0),
                   pill("bad", "%d failed" % bad) if bad else pill("good", "none failed"), orgs)
@@ -171,6 +216,43 @@ def main():
         "ON r.id=w.report WHERE r.date_end>? AND %s GROUP BY r.domain, w.source_ip, w.header_from "
         "ORDER BY sum(w.count) DESC LIMIT 40" % FAIL, d30)
     dmarc_fail = [(a, b, c, n, "DKIM %s, SPF %s" % (dk, sp), disp, orgs, when(t)) for a, b, c, n, dk, sp, disp, orgs, t in dmarc_fail]
+
+    # ---- who sent as our domains: every reported sending address, compared with what each domain allows
+    auth, geo = load_authorised(), Geo()
+    groups = {}
+    for dom_, ip, n, dk, disp, org, t0, t1 in q(
+            "SELECT r.domain, w.source_ip, w.count, coalesce(w.dkim,''), coalesce(w.disposition,'?'), r.org, "
+            "r.date_begin, r.date_end FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report WHERE r.date_end>?", d30):
+        if auth is None or is_ours(auth, dom_, ip):
+            continue
+        g = groups.setdefault((dom_, ip, dk == "pass"), {"n": 0, "did": {}, "orgs": set(), "first": t0, "last": t1})
+        g["n"] += n or 0
+        g["did"][disp] = g["did"].get(disp, 0) + (n or 0)
+        g["orgs"].add(org or "?")
+        g["first"], g["last"] = min(g["first"], t0), max(g["last"], t1)
+    def rows_for(signed):
+        sel = sorted(((k, g) for k, g in groups.items() if k[2] == signed), key=lambda x: (-x[1]["last"], -x[1]["n"]))
+        return len(sel), sum(g["n"] for _, g in sel), [
+            (k[0], k[1], geo.where(k[1]), g["n"], did(g["did"]), ", ".join(sorted(g["orgs"]))[:60],
+             when(g["first"]), when(g["last"])) for k, g in sel[:40]]
+    not_ours_n, not_ours_msgs, not_ours = rows_for(False)
+    relayed_n, relayed_msgs, relayed = rows_for(True)
+
+    attention = overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0)
+    tiles = [
+        tile("Not our servers, last 30 days", "%d" % not_ours_n,
+             (pill("bad", "%d message%s sent as our domains" % (not_ours_msgs, "" if not_ours_msgs == 1 else "s")) if not_ours_n
+              else pill("good", "Nobody else sent as our domains")) if auth is not None
+             else pill("bad", "List of our servers is missing")),
+        tile("Needs attention", attention, pill("good", "Nothing outstanding") if not attention else pill("bad", "See the sections below")),
+        tile("Mail, last 24 hours", acc24 + drop24, "%d accepted, %d recorded and dropped" % (acc24, drop24)),
+        tile("DMARC, last 7 days", "%d" % dm[0] if dm[0] else "0",
+             ("messages reported; " + (pill("bad", "%d failed both checks" % dm[1]) if dm[1] else pill("good", "all passed")))
+             if dm[0] else "no reports received yet"),
+        tile("TLS delivery, last 7 days", "%d" % (tl[0] + tl[1]),
+             ("sessions reported; " + (pill("bad", "%d failed" % tl[1]) if tl[1] else pill("good", "none failed")))
+             if tl[0] + tl[1] else "no reports received yet"),
+    ]
 
     # ---- TLS
     tls_dom = [(d, n, ok or 0, pill("bad", "%d failed" % bad) if bad else pill("good", "none failed"), orgs)
@@ -218,11 +300,19 @@ def main():
             '<div class="section-title">DMARC reports by domain, last 30 days</div>',
             table(["Domain", "Reports#", "Messages#", "Passed#", "Result", "Reported by"], dmarc_dom,
                   "No DMARC reports have been received yet. The first are due within a day of a domain's report address being pointed here."),
-            '<div class="section-title">DMARC failures, last 30 days</div>',
-            table(["Domain", "Sending address", "From domain", "Messages#", "Checks", "Receiver did", "Reported by", "Last seen"],
-                  dmarc_fail, "No messages failed both DKIM and SPF."),
-            '<p class="note">A failure here is mail claiming to be from the domain that passed neither check. '
-            'It is either someone forging the domain (the receiver rejects it) or one of our own senders set up wrongly.</p>',
+            '<div class="section-title">Not our servers: sent as one of our domains, last 30 days</div>',
+            table(["Domain used", "Sending address", "Network", "Messages#", "Receiver did", "Reported by", "First seen", "Last seen"],
+                  not_ours, "No server outside our own sent mail as one of our domains."),
+            '<p class="note">Every address here sent mail claiming to be from the domain, is not on that domain\'s list of '
+            'allowed servers, and carried no valid signature from it. That is either someone forging the domain or genuine '
+            'unsigned mail passed on by a forwarding service; the network column says whose server it was. '
+            'Most recent first, %d shown of %d.</p>' % (len(not_ours), not_ours_n),
+            '<div class="section-title">Genuine mail passed on by other servers, last 30 days</div>',
+            table(["Domain", "Forwarding address", "Network", "Messages#", "Receiver did", "Reported by", "First seen", "Last seen"],
+                  relayed, "No forwarded mail was reported."),
+            '<p class="note">These servers are not ours either, but the mail still carried our valid signature, so it was '
+            'our own mail being forwarded (a mailing list or someone\'s forwarding rule). Normal. %d shown of %d.</p>'
+            % (len(relayed), relayed_n),
             '<div class="section-title">TLS delivery reports by domain, last 30 days</div>',
             table(["Domain", "Reports#", "Sessions OK#", "Result", "Reported by"], tls_dom, "No TLS reports have been received yet."),
             ]
