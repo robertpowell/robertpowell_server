@@ -24,7 +24,17 @@
     "oliverpowell.com",
     "oliverpowell.net",
     "oliverpowell.co.uk",
-    "oliverpowell.org"
+    "oliverpowell.org",
+    "fleetfootclinic.co.uk",
+    "fleetfootclinic.com",
+    "fleetfootclinic.net",
+    "fleetfootclinic.uk",
+    "ropo.co",
+    "ropo.co.uk",
+    "ropo.ltd",
+    "ropo.uk",
+    "ropo.work",
+    "ropoapps.com"
   ],
   "known_senders": {
     "google.com": "Google",
@@ -66,6 +76,83 @@
       "domain": "robertpowell.net",
       "every_hours": 72,
       "since": 1797355510
+    },
+    {
+      "name": "DMARC report about robertpowell.com",
+      "kind": "dmarc",
+      "domain": "robertpowell.com",
+      "every_hours": 72,
+      "since": 1797362509
+    },
+    {
+      "name": "DMARC report about highlyconfidential.co.uk",
+      "kind": "dmarc",
+      "domain": "highlyconfidential.co.uk",
+      "every_hours": 72,
+      "since": 1797362611
+    },
+    {
+      "name": "DMARC report about rpowell.co.uk",
+      "kind": "dmarc",
+      "domain": "rpowell.co.uk",
+      "every_hours": 72,
+      "since": 1797362611
+    },
+    {
+      "name": "DMARC report about ultrasecret.net",
+      "kind": "dmarc",
+      "domain": "ultrasecret.net",
+      "every_hours": 72,
+      "since": 1797362611
+    },
+    {
+      "name": "DMARC report about robertpowell.org",
+      "kind": "dmarc",
+      "domain": "robertpowell.org",
+      "every_hours": 72,
+      "since": 1797362611
+    },
+    {
+      "name": "DMARC report about ittybit.co.uk",
+      "kind": "dmarc",
+      "domain": "ittybit.co.uk",
+      "every_hours": 72,
+      "since": 1797362611
+    },
+    {
+      "name": "DMARC report about jopowell.net",
+      "kind": "dmarc",
+      "domain": "jopowell.net",
+      "every_hours": 72,
+      "since": 1797362611
+    },
+    {
+      "name": "DMARC report about oliverpowell.com",
+      "kind": "dmarc",
+      "domain": "oliverpowell.com",
+      "every_hours": 72,
+      "since": 1797362611
+    },
+    {
+      "name": "DMARC report about robertpowell.co",
+      "kind": "dmarc",
+      "domain": "robertpowell.co",
+      "every_hours": 72,
+      "since": 1797362611
+    },
+    {
+      "name": "DMARC report about ropo.uk",
+      "kind": "dmarc",
+      "domain": "ropo.uk",
+      "every_hours": 72,
+      "since": 1797362611
+    },
+    {
+      "name": "DMARC report about fleetfootclinic.co.uk",
+      "kind": "dmarc",
+      "domain": "fleetfootclinic.co.uk",
+      "every_hours": 72,
+      "since": 1797362611
     }
   ],
   "forward": {
