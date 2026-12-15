@@ -28,6 +28,7 @@ sites/mta-sts/oliverpowell.com        | /var/www/mta-sts.oliverpowell.com       
 sites/mta-sts/oliverpowell.net        | /var/www/mta-sts.oliverpowell.net                  | www-data:www-data  | 755 | 644 |
 sites/mta-sts/robertpowell.co         | /var/www/mta-sts.robertpowell.co                   | www-data:www-data  | 755 | 644 |
 sites/mta-sts/reports.robertpowell.co | /var/www/mta-sts.reports.robertpowell.co           | www-data:www-data  | 755 | 644 |
+sites/reports.robertpowell.co/auth    | /var/www/reports.robertpowell.co/auth              | root:www-data      | 750 | 640 |
 sites/mta-sts/robertpowell.org    | /var/www/mta-sts.robertpowell.org              | www-data:www-data  | 755 | 644 |
 sites/mta-sts/robertpowell.com    | /var/www/mta-sts.robertpowell.com              | www-data:www-data  | 755 | 644 |
 sites/mta-sts/robertpowell.net    | /var/www/mta-sts.robertpowell.net              | www-data:www-data  | 755 | 644 |

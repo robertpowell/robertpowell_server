@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Sign in - Reports mailbox</title>
+<link rel="stylesheet" href="/auth/login.css?v=1">
+</head>
+<body>
+<div class="login-container">
+  <div class="login-card">
+    <div class="login-header">
+      <h1>Reports mailbox</h1>
+      <p>Sign in to continue</p>
+    </div>
+    <div class="message error" id="failed">That username or password is not right.</div>
+    <div class="message info" id="out">You are signed out.</div>
+    <form method="post" action="/auth/dologin" autocomplete="on">
+      <div class="form-group">
+        <label for="username">Username</label>
+        <input type="text" id="username" name="username" placeholder="Enter your username" required autofocus autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64">
+      </div>
+      <div class="form-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" placeholder="Enter your password" required autocomplete="current-password" maxlength="128">
+      </div>
+      <button type="submit" class="btn-login">Sign In</button>
+    </form>
+    <div class="cookie-notice">This page uses one essential cookie to keep you signed in. No tracking cookies are used.</div>
+  </div>
+</div>
+</body>
+</html>

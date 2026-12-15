@@ -24,6 +24,8 @@ body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSyst
 .header{padding:10px 0 22px;border-bottom:1px solid var(--line);margin-bottom:26px}
 .header h1{margin:0 0 4px;font-size:26px;font-weight:600}
 .header p{color:var(--muted);margin:0}
+.signout{float:right;color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:13px;margin-top:4px}
+.signout:hover{color:var(--fg);border-color:var(--muted)}
 .section-title{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:1px;margin:34px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px}
@@ -198,7 +200,7 @@ def main():
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="robots" content="noindex, nofollow"><meta http-equiv="refresh" content="900">'
             '<link rel="stylesheet" href="/dashboard.css?v=%d"><title>Reports mailbox</title></head><body>'
-            '<div class="container"><div class="header"><h1>Reports mailbox</h1>'
+            '<div class="container"><div class="header"><a class="signout" href="/auth/logout">Sign out</a><h1>Reports mailbox</h1>'
             '<p>%s &middot; updated %s &middot; last mail %s</p></div>' % (
                 zlib.crc32(CSS.encode()), e(conf["domain"]), e(when(now)), e(when(last_msg))),
             '<div class="tiles">', "".join(tiles), "</div>",
