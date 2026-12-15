@@ -53,6 +53,12 @@ const SITES = [
         'data' => '/var/www/oliverpowell.com/data',
         'logo' => 'https://oliverpowell.com/logo-mark-512.png', 'accent' => '#0f172a',
     ],
+    'robertpowell.co' => [
+        'name' => 'robertpowell.co', 'url' => 'https://robertpowell.co',
+        'recipient' => 'mail@robertpowell.co', 'sender' => 'server@robertpowell.co',
+        'data' => '/var/www/robertpowell.co/data',
+        'logo' => 'https://robertpowell.co/logo-mark-512.png', 'accent' => '#0f172a',
+    ],
     'robertpowell.com' => [
         'name' => 'robertpowell.com', 'url' => 'https://robertpowell.com',
         'recipient' => 'mail@robertpowell.com', 'sender' => 'server@robertpowell.com',

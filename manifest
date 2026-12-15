@@ -16,6 +16,8 @@ sites/jopowell.net                | /var/www/jopowell.net                       
 sites/oliverpowell.com                | /var/www/oliverpowell.com                          | root:root          | 755 | 644 | data/
 sites/jopowell.net/lib            | /var/www/jopowell.net/lib                      | root:www-data      | 750 | 640 |
 sites/oliverpowell.com/lib            | /var/www/oliverpowell.com/lib                      | root:www-data      | 750 | 640 |
+sites/robertpowell.co                 | /var/www/robertpowell.co                           | root:root          | 755 | 644 | data/
+sites/robertpowell.co/lib             | /var/www/robertpowell.co/lib                       | root:www-data      | 750 | 640 |
 sites/mpowell.co.uk               | /var/www/mpowell.co.uk                         | root:root          | 755 | 644 |
 sites/peer-watch-servers          | /var/www/peer-watch-servers                    | root:root          | 755 | 644 |
 sites/robertpowell.com            | /var/www/robertpowell.com                      | www-data:www-data  | 755 | 644 |
@@ -24,6 +26,7 @@ sites/mta-sts/ittybit.co.uk       | /var/www/mta-sts.ittybit.co.uk              
 sites/mta-sts/jopowell.net        | /var/www/mta-sts.jopowell.net                  | www-data:www-data  | 755 | 644 |
 sites/mta-sts/oliverpowell.com        | /var/www/mta-sts.oliverpowell.com                  | www-data:www-data  | 755 | 644 |
 sites/mta-sts/oliverpowell.net        | /var/www/mta-sts.oliverpowell.net                  | www-data:www-data  | 755 | 644 |
+sites/mta-sts/robertpowell.co         | /var/www/mta-sts.robertpowell.co                   | www-data:www-data  | 755 | 644 |
 sites/mta-sts/robertpowell.org    | /var/www/mta-sts.robertpowell.org              | www-data:www-data  | 755 | 644 |
 sites/mta-sts/robertpowell.com    | /var/www/mta-sts.robertpowell.com              | www-data:www-data  | 755 | 644 |
 sites/mta-sts/robertpowell.net    | /var/www/mta-sts.robertpowell.net              | www-data:www-data  | 755 | 644 |
