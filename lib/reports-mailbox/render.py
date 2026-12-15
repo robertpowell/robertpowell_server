@@ -1,0 +1,243 @@
+#!/usr/bin/python3 -I
+"""reports-mailbox dashboard: writes a static page from reports.db.
+
+Runs in the same sandbox as the parser (no network, unprivileged). The page is plain HTML with
+one stylesheet and no scripts; every value that came from a message is HTML-escaped and shown
+as text only. Apache serves it behind an address restriction and a login.
+"""
+import html, json, os, sqlite3, sys, time, zlib
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+BASE = "/var/lib/reports-mailbox"
+CONF = "/etc/reports-mailbox/config.json"
+DB = BASE + "/reports.db"
+OUT = "/var/www/reports.robertpowell.co/public_html"
+UK = ZoneInfo("Europe/London")
+
+CSS = """
+:root{--bg:#0f1419;--card:#1e252d;--line:#30363d;--fg:#fff;--muted:#8b949e;--accent:#58a6ff;
+--good:#3fb950;--warn:#d29922;--bad:#f85149}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:20px;font-size:14px;line-height:1.45}
+.container{max-width:1100px;margin:0 auto}
+.header{padding:10px 0 22px;border-bottom:1px solid var(--line);margin-bottom:26px}
+.header h1{margin:0 0 4px;font-size:26px;font-weight:600}
+.header p{color:var(--muted);margin:0}
+.section-title{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:1px;margin:34px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px}
+.tile .label{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+.tile .value{font-size:30px;font-weight:600;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+.tile .sub{color:var(--muted);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:9px 14px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}
+th{color:var(--muted);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.num,th.num{text-align:right}
+td.wrap{white-space:normal;word-break:break-word;min-width:200px;max-width:340px}
+.muted{color:var(--muted)}
+.pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:12px;white-space:nowrap}
+.pill::before{font-weight:700;margin-right:5px}
+.pill.good{border-color:var(--good)}.pill.good::before{content:"\\2713";color:var(--good)}
+.pill.warn{border-color:var(--warn)}.pill.warn::before{content:"!";color:var(--warn)}
+.pill.bad{border-color:var(--bad)}.pill.bad::before{content:"\\2715";color:var(--bad)}
+.pill.info::before{content:"\\2022";color:var(--muted)}
+.empty{padding:16px 18px;color:var(--muted)}
+.note{color:var(--muted);font-size:13px;margin:8px 2px 0}
+footer{color:var(--muted);font-size:12px;margin:36px 0 10px;padding-top:14px;border-top:1px solid var(--line)}
+@media (max-width:640px){body{padding:12px}th,td{padding:8px 9px}.tile .value{font-size:26px}}
+"""
+
+e = lambda v: html.escape("" if v is None else str(v), quote=True)
+
+
+def when(ts):
+    if not ts:
+        return "never"
+    return datetime.fromtimestamp(ts, UK).strftime("%-d %b %H:%M")
+
+
+def ago(sec):
+    sec = max(0, int(sec))
+    if sec < 5400:
+        return "%d min" % (sec // 60)
+    if sec < 172800:
+        return "%d h" % round(sec / 3600)
+    return "%d days" % round(sec / 86400)
+
+
+def pill(kind, label):
+    return '<span class="pill %s">%s</span>' % (kind, e(label))
+
+
+def table(head, rows, empty):
+    if not rows:
+        return '<div class="card"><div class="empty">%s</div></div>' % e(empty)
+    out = ['<div class="card"><table><thead><tr>']
+    for h in head:
+        num = h.endswith("#")
+        out.append('<th%s>%s</th>' % (' class="num"' if num else "", e(h.rstrip("#"))))
+    out.append("</tr></thead><tbody>")
+    for r in rows:
+        out.append("<tr>")
+        for h, c in zip(head, r):
+            cls = "num" if h.endswith("#") else ("wrap" if isinstance(c, str) and len(c) > 40 and not c.startswith("<span") else "")
+            cell = c if isinstance(c, str) and c.startswith("<span") else e(c)
+            out.append('<td%s>%s</td>' % (' class="%s"' % cls if cls else "", cell))
+        out.append("</tr>")
+    out.append("</tbody></table></div>")
+    return "".join(out)
+
+
+def tile(label, value, sub):
+    return '<div class="tile"><div class="label">%s</div><div class="value">%s</div><div class="sub">%s</div></div>' % (
+        e(label), e(value), sub)
+
+
+def main():
+    now = int(time.time())
+    with open(CONF) as f:
+        conf = json.load(f)
+    db = sqlite3.connect("file:%s?mode=ro" % DB, uri=True, timeout=30)
+    q = lambda sql, *a: db.execute(sql, a).fetchall()
+    d1, d7, d30 = now - 86400, now - 7 * 86400, now - 30 * 86400
+
+    # ---- expected arrivals
+    exp_rows, overdue = [], 0
+    for x in conf.get("expected", []):
+        if x["kind"] == "dmarc":
+            last = q("SELECT max(m.received) FROM dmarc_reports r JOIN messages m ON m.id=r.message_id WHERE r.domain=?",
+                     x["domain"])[0][0]
+        elif x["kind"] == "tlsrpt":
+            last = q("SELECT max(m.received) FROM tls_policies p JOIN tls_reports r ON r.id=p.report "
+                     "JOIN messages m ON m.id=r.message_id WHERE p.policy_domain=?", x["domain"])[0][0]
+        else:
+            last = q("SELECT max(received) FROM messages WHERE kind=? AND disposition='accepted' AND sender_name=?"
+                     " AND subject LIKE ?", x["kind"], x.get("sender", ""), x.get("subject_like", "%"))[0][0]
+        since = max(last or 0, x.get("since", 0))
+        late = now - since > x["every_hours"] * 3600
+        overdue += late
+        if late:
+            st = pill("bad", "Overdue by " + ago(now - since - x["every_hours"] * 3600))
+        elif not last:
+            st = pill("info", "Waiting for the first one")
+        else:
+            st = pill("good", "On time")
+        exp_rows.append((x["name"], "every %d h" % x["every_hours"], when(last), st))
+
+    # ---- headline numbers
+    acc24 = q("SELECT count(*) FROM messages WHERE received>? AND disposition='accepted'", d1)[0][0]
+    drop24 = q("SELECT count(*) FROM messages WHERE received>? AND disposition LIKE 'dropped%'", d1)[0][0]
+    quar7 = q("SELECT count(*) FROM messages WHERE received>? AND disposition LIKE 'quarantined%'", d7)[0][0]
+    FAIL = "(coalesce(w.dkim,'')<>'pass' AND coalesce(w.spf,'')<>'pass')"
+    dm = q("SELECT coalesce(sum(w.count),0), coalesce(sum(CASE WHEN %s THEN w.count ELSE 0 END),0) "
+           "FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report WHERE r.date_end>?" % FAIL, d7)[0]
+    tl = q("SELECT coalesce(sum(p.ok),0), coalesce(sum(p.failed),0) FROM tls_policies p JOIN tls_reports r "
+           "ON r.id=p.report WHERE r.date_end>?", d7)[0]
+    attention = overdue + quar7 + (1 if dm[1] else 0) + (1 if tl[1] else 0)
+    tiles = [
+        tile("Needs attention", attention, pill("good", "Nothing outstanding") if not attention else pill("bad", "See the sections below")),
+        tile("Mail, last 24 hours", acc24 + drop24, "%d accepted, %d recorded and dropped" % (acc24, drop24)),
+        tile("DMARC, last 7 days", "%d" % dm[0] if dm[0] else "0",
+             ("messages reported; " + (pill("bad", "%d failed both checks" % dm[1]) if dm[1] else pill("good", "all passed")))
+             if dm[0] else "no reports received yet"),
+        tile("TLS delivery, last 7 days", "%d" % (tl[0] + tl[1]),
+             ("sessions reported; " + (pill("bad", "%d failed" % tl[1]) if tl[1] else pill("good", "none failed")))
+             if tl[0] + tl[1] else "no reports received yet"),
+    ]
+
+    # ---- DMARC
+    dmarc_dom = [(d, n, tot or 0, (tot or 0) - (bad or 0),
+                  pill("bad", "%d failed" % bad) if bad else pill("good", "none failed"), orgs)
+                 for d, n, tot, bad, orgs in q(
+        "SELECT r.domain, count(DISTINCT r.id), sum(w.count), sum(CASE WHEN %s THEN w.count ELSE 0 END), "
+        "group_concat(DISTINCT r.org) FROM dmarc_reports r LEFT JOIN dmarc_rows w ON w.report=r.id "
+        "WHERE r.date_end>? GROUP BY r.domain ORDER BY r.domain" % FAIL, d30)]
+    dmarc_fail = q(
+        "SELECT r.domain, w.source_ip, coalesce(w.header_from,''), sum(w.count), coalesce(w.dkim,'?'), coalesce(w.spf,'?'), "
+        "coalesce(w.disposition,'?'), group_concat(DISTINCT r.org), max(r.date_end) FROM dmarc_rows w JOIN dmarc_reports r "
+        "ON r.id=w.report WHERE r.date_end>? AND %s GROUP BY r.domain, w.source_ip, w.header_from "
+        "ORDER BY sum(w.count) DESC LIMIT 40" % FAIL, d30)
+    dmarc_fail = [(a, b, c, n, "DKIM %s, SPF %s" % (dk, sp), disp, orgs, when(t)) for a, b, c, n, dk, sp, disp, orgs, t in dmarc_fail]
+
+    # ---- TLS
+    tls_dom = [(d, n, ok or 0, pill("bad", "%d failed" % bad) if bad else pill("good", "none failed"), orgs)
+               for d, n, ok, bad, orgs in q(
+        "SELECT p.policy_domain, count(DISTINCT r.id), sum(p.ok), sum(p.failed), group_concat(DISTINCT r.org) "
+        "FROM tls_policies p JOIN tls_reports r ON r.id=p.report WHERE r.date_end>? GROUP BY p.policy_domain "
+        "ORDER BY p.policy_domain", d30)]
+    tls_fail = q(
+        "SELECT p.policy_domain, coalesce(f.result_type,'?'), coalesce(f.receiving_mx,''), coalesce(f.sending_ip,''), "
+        "sum(coalesce(f.count,0)), r.org FROM tls_failures f JOIN tls_policies p ON p.id=f.policy JOIN tls_reports r "
+        "ON r.id=p.report WHERE r.date_end>? GROUP BY 1,2,3,4,6 ORDER BY 5 DESC LIMIT 40", d30)
+
+    # ---- mail
+    def disp_pill(d):
+        if d == "accepted":
+            return pill("good", "Accepted")
+        if d.startswith("quarantined"):
+            return pill("bad", "Quarantined")
+        return pill("info", d[0].upper() + d[1:])
+    recent = [(when(t), k if k else "(not defined)", fd or "(none)", sn or "", dk or "",
+               disp_pill(dp), (det or sj or "")[:120])
+              for t, rc, k, fd, sn, dk, dp, det, sj in q(
+        "SELECT received, rcpt, kind, from_domain, sender_name, dkim, disposition, detail, subject FROM messages "
+        "ORDER BY id DESC LIMIT 40")]
+    dropped = [(fd or "(none)", dk or "", dd or "", why, n, when(t)) for fd, dk, dd, why, n, t in q(
+        "SELECT from_domain, dkim, dkim_domains, disposition, count(*), max(received) FROM messages "
+        "WHERE received>? AND disposition LIKE 'dropped%' GROUP BY 1,2,3,4 ORDER BY 5 DESC LIMIT 30", d7)]
+    quarantined = [(when(t), fd or "", sn or "", det or "", st or "") for t, fd, sn, det, st in q(
+        "SELECT received, from_domain, sender_name, detail, stored FROM messages WHERE disposition LIKE 'quarantined%' "
+        "ORDER BY id DESC LIMIT 30")]
+    last_msg = q("SELECT max(received) FROM messages")[0][0]
+    db.close()
+
+    page = ['<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<meta name="robots" content="noindex, nofollow"><meta http-equiv="refresh" content="900">'
+            '<link rel="stylesheet" href="/dashboard.css?v=%d"><title>Reports mailbox</title></head><body>'
+            '<div class="container"><div class="header"><h1>Reports mailbox</h1>'
+            '<p>%s &middot; updated %s &middot; last mail %s</p></div>' % (
+                zlib.crc32(CSS.encode()), e(conf["domain"]), e(when(now)), e(when(last_msg))),
+            '<div class="tiles">', "".join(tiles), "</div>",
+            '<div class="section-title">Expected arrivals</div>',
+            table(["What", "How often", "Last arrived", "Status"], exp_rows, "No expected arrivals are defined yet."),
+            '<div class="section-title">DMARC reports by domain, last 30 days</div>',
+            table(["Domain", "Reports#", "Messages#", "Passed#", "Result", "Reported by"], dmarc_dom,
+                  "No DMARC reports have been received yet. The first are due within a day of a domain's report address being pointed here."),
+            '<div class="section-title">DMARC failures, last 30 days</div>',
+            table(["Domain", "Sending address", "From domain", "Messages#", "Checks", "Receiver did", "Reported by", "Last seen"],
+                  dmarc_fail, "No messages failed both DKIM and SPF."),
+            '<p class="note">A failure here is mail claiming to be from the domain that passed neither check. '
+            'It is either someone forging the domain (the receiver rejects it) or one of our own senders set up wrongly.</p>',
+            '<div class="section-title">TLS delivery reports by domain, last 30 days</div>',
+            table(["Domain", "Reports#", "Sessions OK#", "Result", "Reported by"], tls_dom, "No TLS reports have been received yet."),
+            ]
+    if tls_fail:
+        page += ['<div class="section-title">TLS failures, last 30 days</div>',
+                 table(["Domain", "Failure", "Receiving server", "Sending address", "Sessions#", "Reported by"], tls_fail, "")]
+    page += ['<div class="section-title">Recorded and dropped, last 7 days</div>',
+             table(["From domain", "Signature", "Signed by", "Why", "Messages#", "Last"], dropped, "Nothing has been dropped."),
+             '<p class="note">Mail to an address that is not defined, or from a sender that is not on the known list with a valid '
+             'signature. Only the headers and size are kept. A genuine reporter that shows here can be added to the known list.</p>',
+             '<div class="section-title">Quarantined</div>',
+             table(["When", "From domain", "Sender", "Why", "Kept as"], quarantined, "Nothing is in quarantine."),
+             '<div class="section-title">Latest mail</div>',
+             table(["When", "To", "From domain", "Sender", "Signature", "Outcome", "Detail"], recent, "No mail yet."),
+             '<footer>Times are UK time. Mail is parsed by code with no network access; nothing on this page is acted on '
+             'automatically. Proposed fixes and abuse reports are not built yet.</footer></div></body></html>']
+
+    os.makedirs(OUT, exist_ok=True)
+    for name, body in (("dashboard.css", CSS), ("index.html", "".join(page)), ("robots.txt", "User-agent: *\nDisallow: /\n")):
+        tmp = os.path.join(OUT, "." + name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.chmod(tmp, 0o640)
+        os.replace(tmp, os.path.join(OUT, name))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

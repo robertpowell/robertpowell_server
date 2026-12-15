@@ -52,6 +52,8 @@ SPF_KNOWN = {"ip4:178.62.75.145", "ip4:188.166.137.38", "ip6:2a03:b0c0:1:e0:0:1:
 # (Fastmail second), so it may carry its own MX records, and mx.reports.robertpowell.co is a
 # mail-only host: IPv4 only (DigitalOcean blocks port 25 over IPv6), no website. It is checked on
 # port 25 (STARTTLS, valid certificate) instead of as a web host.
+# The same name serves the dashboard (address-restricted + login): IPv4 only on purpose, because
+# the home allow-list is an IPv4 address, and it has real MX records instead of a null MX.
 MAIL_SUBDOMAINS = {"reports.robertpowell.co"}
 MAIL_HOSTS = {"mx.reports.robertpowell.co"}
 
@@ -276,7 +278,7 @@ def audit():
                     bad("Certificates", f"{h}: certificate expires in {w['days']} days")
             cname = any(r["type"] == "CNAME" for r in mine)
             cpanel = any(r["content"].startswith("85.118.") for r in mine)
-            if not cname and not cpanel and not any(r["type"] == "AAAA" for r in mine):
+            if not cname and not cpanel and h not in MAIL_SUBDOMAINS and not any(r["type"] == "AAAA" for r in mine):
                 bad("IPv6", f"{h}: no IPv6 address")
             for r in mine:
                 if r["type"] in ("A", "AAAA") and r["content"] not in BOXES:
@@ -285,7 +287,7 @@ def audit():
             if h != n and not cname and not cpanel:
                 if not any(r["type"] == "TXT" and "v=spf1 -all" in r["content"] for r in mine):
                     bad("Named hosts", f"{h}: no SPF -all of its own")
-                if not any(r["type"] == "MX" and r["content"] == "." for r in mine):
+                if h not in MAIL_SUBDOMAINS and not any(r["type"] == "MX" and r["content"] == "." for r in mine):
                     bad("Named hosts", f"{h}: no null MX of its own")
         if "www." + n not in hosts:
             bad("Web", "no www record")

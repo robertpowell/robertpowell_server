@@ -7,13 +7,15 @@ Type=oneshot
 User=reportsmail
 Group=reportsmail
 ExecStart=/usr/local/lib/reports-mailbox/process.py
+# the dashboard page is rebuilt after every run, whether or not the parser succeeded
+ExecStopPost=/usr/local/lib/reports-mailbox/render.py
 UMask=0027
 # every message is attacker-controlled input: no network, read-only system, no privileges
 PrivateNetwork=yes
 IPAddressDeny=any
 RestrictAddressFamilies=AF_UNIX
 ProtectSystem=strict
-ReadWritePaths=/var/lib/reports-mailbox
+ReadWritePaths=/var/lib/reports-mailbox /var/www/reports.robertpowell.co/public_html
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

@@ -1,0 +1,4 @@
+# Reports mailbox (ROP-405): one message a day from this box to its own alerts address, so the
+# dashboard's "Expected arrivals" shows the receive-and-parse chain is alive.
+MAILTO=""
+50 6 * * * root printf 'From: server@robertpowell.net\nTo: alerts-eb7718f815@reports.robertpowell.co\nSubject: [HEARTBEAT] rp.net box\n\nDaily heartbeat.\n' | /usr/sbin/sendmail -f server@robertpowell.net alerts-eb7718f815@reports.robertpowell.co
