@@ -70,6 +70,9 @@ def ago(sec):
     return "%d days" % round(sec / 86400)
 
 
+LATEST = 20        # rows in "Latest mail"; every other table is grouped and capped at 30-40 rows
+
+
 class Safe(str):
     """HTML this script built itself. Everything else is escaped when it is written out, so text taken
     from mail (a subject, a sender) can never be written as markup, whatever it starts with."""
@@ -191,7 +194,8 @@ def main():
                disp_pill(dp), (det or sj or "")[:120])
               for t, rc, k, fd, sn, dk, dp, det, sj in q(
         "SELECT received, rcpt, kind, from_domain, sender_name, dkim, disposition, detail, subject FROM messages "
-        "ORDER BY id DESC LIMIT 40")]
+        "ORDER BY id DESC LIMIT %d" % LATEST)]
+    total_msgs, day_msgs = q("SELECT count(*), sum(received>?) FROM messages", now - 86400)[0]
     dropped = [(fd or "(none)", dk or "", dd or "", why, n, when(t)) for fd, dk, dd, why, n, t in q(
         "SELECT from_domain, dkim, dkim_domains, disposition, count(*), max(received) FROM messages "
         "WHERE received>? AND disposition LIKE 'dropped%' GROUP BY 1,2,3,4 ORDER BY 5 DESC LIMIT 30", d7)]
@@ -227,12 +231,15 @@ def main():
                  table(["Domain", "Failure", "Receiving server", "Sending address", "Sessions#", "Reported by"], tls_fail, "")]
     page += ['<div class="section-title">Recorded and dropped, last 7 days</div>',
              table(["From domain", "Signature", "Signed by", "Why", "Messages#", "Last"], dropped, "Nothing has been dropped."),
-             '<p class="note">Mail to an address that is not defined, or from a sender that is not on the known list with a valid '
-             'signature. Only the headers and size are kept. A genuine reporter that shows here can be added to the known list.</p>',
+             '<p class="note">Mail to an address that is not defined, or without a valid signature from the domain it claims '
+             'to be from. Only the headers and size are kept. Grouped by sender, busiest first, 30 groups at most.</p>',
              '<div class="section-title">Quarantined</div>',
              table(["When", "From domain", "Sender", "Why", "Kept as"], quarantined, "Nothing is in quarantine."),
              '<div class="section-title">Latest mail</div>',
              table(["When", "To", "From domain", "Sender", "Signature", "Outcome", "Detail"], recent, "No mail yet."),
+             '<p class="note">The %d most recent of %d messages on record (%d in the last 24 hours). Every table on this '
+             'page has a fixed maximum length, so the page stays the same size however much mail arrives; older mail '
+             'stays in the records and counts in the totals above.</p>' % (len(recent), total_msgs or 0, day_msgs or 0),
              '<footer>Times are UK time. Mail is parsed by code with no network access; nothing on this page is acted on '
              'automatically. Proposed fixes and abuse reports are not built yet.</footer></div></body></html>']
 
