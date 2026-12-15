@@ -2,6 +2,8 @@
 Description=Reports mailbox: run the parser when mail lands in the spool
 
 [Path]
+TriggerLimitIntervalSec=60
+TriggerLimitBurst=100
 DirectoryNotEmpty=/var/lib/reports-mailbox/spool/new
 Unit=reports-mailbox-process.service
 

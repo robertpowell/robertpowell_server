@@ -59,7 +59,16 @@
     "highlyconfidential.co.uk": "own domain",
     "ittybit.co.uk": "own domain",
     "jopowell.net": "own domain",
-    "oliverpowell.com": "own domain"
+    "oliverpowell.com": "own domain",
+    "cisco.com": "Cisco",
+    "dmarc25.jp": "DMARC25 (Japan)",
+    "ezweb.ne.jp": "KDDI ezweb",
+    "fastmailsystem.com": "Fastmail",
+    "financial-ombudsman.org.uk": "Financial Ombudsman Service",
+    "gmx.net": "GMX",
+    "hostfactory.ch": "Hostfactory",
+    "secureserver.net": "GoDaddy",
+    "web.de": "WEB.DE"
   },
   "expected": [
     {
@@ -158,5 +167,6 @@
   "forward": {
     "domain": "in.reports.robertpowell.co",
     "local": "fwd-b38e0584361f"
-  }
+  },
+  "accept_new_report_senders": true
 }

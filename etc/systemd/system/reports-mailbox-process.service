@@ -1,8 +1,14 @@
 [Unit]
+# A burst of mail starts this many times in a row. The 2-second pause below batches a burst and caps
+# the rate at 30 starts a minute, well under this limit, so the trigger can never be stopped by it
+# (15 Dec 2026: 11 forwards in 30 s tripped the default limit and stopped the path unit).
+StartLimitIntervalSec=60
+StartLimitBurst=100
 Description=Reports mailbox: parse spooled mail into records (no network, unprivileged)
 Documentation=https://linear.app/ropo/issue/ROP-401
 
 [Service]
+ExecStartPre=/bin/sleep 2
 Type=oneshot
 User=reportsmail
 Group=reportsmail

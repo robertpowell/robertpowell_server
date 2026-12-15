@@ -70,8 +70,13 @@ def ago(sec):
     return "%d days" % round(sec / 86400)
 
 
+class Safe(str):
+    """HTML this script built itself. Everything else is escaped when it is written out, so text taken
+    from mail (a subject, a sender) can never be written as markup, whatever it starts with."""
+
+
 def pill(kind, label):
-    return '<span class="pill %s">%s</span>' % (kind, e(label))
+    return Safe('<span class="pill %s">%s</span>' % (kind, e(label)))
 
 
 def table(head, rows, empty):
@@ -85,8 +90,8 @@ def table(head, rows, empty):
     for r in rows:
         out.append("<tr>")
         for h, c in zip(head, r):
-            cls = "num" if h.endswith("#") else ("wrap" if isinstance(c, str) and len(c) > 40 and not c.startswith("<span") else "")
-            cell = c if isinstance(c, str) and c.startswith("<span") else e(c)
+            cls = "num" if h.endswith("#") else ("wrap" if isinstance(c, str) and len(c) > 40 and not isinstance(c, Safe) else "")
+            cell = c if isinstance(c, Safe) else e(c)
             out.append('<td%s>%s</td>' % (' class="%s"' % cls if cls else "", cell))
         out.append("</tr>")
     out.append("</tbody></table></div>")

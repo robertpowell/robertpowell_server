@@ -131,6 +131,9 @@ def our_auth_results(msg, authserv):
     return out
 
 
+NEW_SENDER = "new sender: "
+
+
 def classify_sender(conf, env, msg):
     """-> (sender_name or None, from_addr, from_domain, dkim summary, passing domains)"""
     frm = email.utils.getaddresses([str(msg.get("From", ""))])
@@ -148,6 +151,10 @@ def classify_sender(conf, env, msg):
     for org, label in conf["known_senders"].items():
         if under(from_domain, org) and any(under(d, org) for d in passing):
             return label, from_addr, from_domain, summary, passing
+    # Not on the list, but the message is validly signed by the domain it claims to be from.
+    # run() accepts these for the report addresses only, marked as a new sender for review.
+    if any(under(from_domain, d) or under(d, from_domain) for d in passing):
+        return NEW_SENDER + from_domain, from_addr, from_domain, summary, passing
     return None, from_addr, from_domain, summary, passing
 
 
@@ -392,6 +399,9 @@ def handle(conf, db, name):
            "dkim_domains": ",".join(passing)[:500], "sender_name": sender, "size": env["size"],
            "sha256": hashlib.sha256(raw).hexdigest(), "subject": text(msg.get("Subject"), 200),
            "message_id": text(msg.get("Message-ID"), 200), "detail": None, "stored": None}
+    if sender and sender.startswith(NEW_SENDER) and not (
+            conf.get("accept_new_report_senders") and kind in ("dmarc", "tlsrpt")):
+        sender = row["sender_name"] = None
     if kind is None:
         row["disposition"] = "dropped: address not defined"
     elif sender is None:
@@ -406,10 +416,26 @@ def handle(conf, db, name):
         os.unlink(eml)                                   # headers and size are recorded; body is not kept
     else:
         try:
-            if kind == "dmarc":
-                detail = store_dmarc(db, mid, *parse_dmarc(conf, msg))
-            elif kind == "tlsrpt":
-                detail = store_tls(db, mid, *parse_tls(conf, msg))
+            if kind in ("dmarc", "tlsrpt"):
+                # The file decides what a report is, not the address it was sent to: a TLS report
+                # sent to dmarc@ (or the other way round) is read as what it is and filed as that.
+                order = ("dmarc", "tlsrpt") if kind == "dmarc" else ("tlsrpt", "dmarc")
+                for n, k in enumerate(order):
+                    try:
+                        if k == "dmarc":
+                            detail = store_dmarc(db, mid, *parse_dmarc(conf, msg))
+                        else:
+                            detail = store_tls(db, mid, *parse_tls(conf, msg))
+                    except Reject as e:
+                        if n == 0 and str(e).startswith("no "):
+                            continue
+                        if n == 1 and str(e).startswith("no "):
+                            raise Reject("no DMARC or TLS report found")
+                        raise
+                    if k != kind:
+                        kind = k
+                        db.execute("UPDATE messages SET kind=? WHERE id=?", (kind, mid))
+                    break
             else:
                 detail = "stored, no parser for this address yet"
             stored = keep(eml, "store/" + kind, name + ".eml")

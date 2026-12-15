@@ -137,6 +137,7 @@ mailman   unix  -       n       n       -       -       pipe
   -o smtpd_tls_key_file=/etc/letsencrypt/live/mx.reports.robertpowell.co/privkey.pem
   -o smtpd_tls_security_level=may
   -o smtpd_tls_loglevel=1
+  -o smtpd_tls_protocols=>=TLSv1.2
   -o smtpd_tls_received_header=yes
   -o smtpd_sender_restrictions=
   -o smtpd_relay_restrictions=reject_unauth_destination
