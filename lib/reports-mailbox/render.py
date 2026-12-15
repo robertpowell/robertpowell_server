@@ -26,7 +26,7 @@ body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSyst
 .header{padding:10px 0 22px;border-bottom:1px solid var(--line);margin-bottom:26px}
 .header h1{margin:0 0 4px;font-size:26px;font-weight:600}
 .header p{color:var(--muted);margin:0}
-.signout{float:right;color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:13px;margin-top:4px}
+.signout{color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:13px;margin-top:4px}
 .signout:hover{color:var(--fg);border-color:var(--muted)}
 .section-title{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:1px;margin:34px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
@@ -49,6 +49,17 @@ td.wrap{white-space:normal;word-break:break-word;min-width:200px;max-width:340px
 .pill.bad{border-color:var(--bad)}.pill.bad::before{content:"\\2715";color:var(--bad)}
 .pill.info::before{content:"\\2022";color:var(--muted)}
 .empty{padding:16px 18px;color:var(--muted)}
+.nav{float:right;margin-top:4px}
+.nav a{color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:13px;margin-left:8px;display:inline-block}
+.nav a:hover{color:var(--fg);border-color:var(--muted)}
+.nav a.here{color:var(--fg);border-color:var(--accent)}
+.chart{padding:16px 12px 8px}
+.chart svg{display:block;width:100%;height:auto;min-width:560px}
+.chart .bar{fill:var(--accent)}
+.chart .bar.zero{fill:var(--line)}
+.chart text{fill:var(--muted);font-size:12px;font-family:inherit}
+.chart text.val{fill:var(--fg);font-size:12px}
+.chart line{stroke:var(--line);stroke-width:1}
 .note{color:var(--muted);font-size:13px;margin:8px 2px 0}
 footer{color:var(--muted);font-size:12px;margin:36px 0 10px;padding-top:14px;border-top:1px solid var(--line)}
 @media (max-width:640px){body{padding:12px}th,td{padding:8px 9px}.tile .value{font-size:26px}}
@@ -96,7 +107,7 @@ def table(head, rows, empty):
         out.append("<tr>")
         for h, c in zip(head, r):
             cls = "num" if h.endswith("#") else ("wrap" if isinstance(c, str) and len(c) > 40 and not isinstance(c, Safe) else "")
-            cell = c if isinstance(c, Safe) else e(c)
+            cell = c if isinstance(c, Safe) else e("{:,}".format(c) if isinstance(c, int) and h.endswith("#") else c)
             out.append('<td%s>%s</td>' % (' class="%s"' % cls if cls else "", cell))
         out.append("</tr>")
     out.append("</tbody></table></div>")
@@ -161,6 +172,127 @@ def did(counts):
     """{'reject': 3, 'none': 1} -> 'rejected 3, delivered 1'"""
     names = {"reject": "rejected", "quarantine": "sent to spam", "none": "delivered"}
     return ", ".join("%s %d" % (names.get(k, k), v) for k, v in sorted(counts.items(), key=lambda x: -x[1]))
+
+
+def nav(here):
+    link = lambda key, href, label: '<a%s href="%s">%s</a>' % (' class="here"' if key == here else "", href, label)
+    return ('<div class="nav">' + link("now", "/", "Last 30 days") + link("history", "/history.html", "History")
+            + '<a class="signout" href="/auth/logout">Sign out</a></div>')
+
+
+def day(ts):
+    return datetime.fromtimestamp(ts, UK).strftime("%-d %b %Y") if ts else ""
+
+
+def bar_chart(points):
+    """points: [(label, value)]. One series, drawn as inline SVG (no scripts, no inline styles)."""
+    W, H, top, base = 720, 230, 26, 190
+    top_v = max([v for _, v in points] + [1])
+    step = (W - 20) / len(points)
+    bw = min(40, step * 0.62)
+    out = ['<svg viewBox="0 0 %d %d" role="img" aria-label="Messages from servers that are not ours, by month">' % (W, H),
+           '<line x1="10" y1="%d" x2="%d" y2="%d"/>' % (base, W - 10, base)]
+    for i, (label, v) in enumerate(points):
+        cx = 10 + step * (i + 0.5)
+        h = 0 if not v else max(3, (base - top) * v / top_v)
+        out.append('<rect class="bar%s" x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="3"><title>%s: %s messages</title></rect>'
+                   % ("" if v else " zero", cx - bw / 2, base - (h or 2), bw, h or 2, e(label), "{:,}".format(v)))
+        out.append('<text class="val" x="%.1f" y="%.1f" text-anchor="middle">%s</text>' % (cx, base - (h or 2) - 6, "{:,}".format(v)))
+        out.append('<text x="%.1f" y="%d" text-anchor="middle">%s</text>' % (cx, base + 18, e(label.split()[0])))
+        if i in (0, len(points) - 1) or label.split()[0] == "Jan":
+            out.append('<text x="%.1f" y="%d" text-anchor="middle">%s</text>' % (cx, base + 34, e(label.split()[1])))
+    out.append("</svg>")
+    return Safe('<div class="card chart">' + "".join(out) + "</div>")
+
+
+def history(q, auth, geo, conf, now):
+    """The long view: who sent as our domains over the last 13 months. Fixed size, like the main page."""
+    t = datetime.fromtimestamp(now, UK)
+    y, m = t.year, t.month
+    months = []
+    for _ in range(13):
+        months.append((y, m))
+        y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+    months.reverse()
+    since = int(datetime(months[0][0], months[0][1], 1, tzinfo=UK).timestamp())
+    blank = lambda: {"all": 0, "ours": 0, "fwd": 0, "bad": 0, "ips": set(), "did": {}, "first": None, "last": None, "doms": set()}
+    by_month = {k: blank() for k in months}
+    by_dom, by_net, by_ip, by_country = {}, {}, {}, {}
+    first_report = None
+    for dom_, ip, n, dk, disp, t0 in q(
+            "SELECT r.domain, w.source_ip, coalesce(w.count,0), coalesce(w.dkim,''), coalesce(w.disposition,'?'), r.date_begin "
+            "FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report WHERE r.date_begin>=?", since):
+        first_report = t0 if first_report is None else min(first_report, t0)
+        d = datetime.fromtimestamp(t0, UK)
+        mo = by_month.get((d.year, d.month))
+        do = by_dom.setdefault(dom_, blank())
+        kind = "ours" if (auth is None or is_ours(auth, dom_, ip)) else ("fwd" if dk == "pass" else "bad")
+        targets = [x for x in (mo, do) if x is not None]
+        if kind == "bad":
+            where = geo.where(ip)
+            org, _, country = where.rpartition(", ") if ", " in where else (where, "", "")
+            targets += [by_net.setdefault(org or "unknown", blank()), by_ip.setdefault((dom_, ip, where), blank()),
+                        by_country.setdefault(country or "unknown", blank())]
+        for x in targets:
+            x["all"] += n
+            x[kind] += n
+            if kind == "bad":
+                x["ips"].add(ip)
+                x["doms"].add(dom_)
+                x["did"][disp] = x["did"].get(disp, 0) + n
+                x["first"] = t0 if x["first"] is None else min(x["first"], t0)
+                x["last"] = t0 if x["last"] is None else max(x["last"], t0)
+    label = lambda k: datetime(k[0], k[1], 1).strftime("%b %Y")
+    month_rows = [(label(k), v["all"], v["ours"], v["fwd"], v["bad"], len(v["ips"]), did(v["did"]) or "-")
+                  for k, v in reversed(list(by_month.items()))]
+    dom_rows = [(d, v["all"], v["ours"], v["fwd"], v["bad"], len(v["ips"]), did(v["did"]) or "-", day(v["last"]) or "never")
+                for d, v in sorted(by_dom.items(), key=lambda x: (-x[1]["bad"], -x[1]["all"]))]
+    net_rows = [(k, len(v["ips"]), v["bad"], ", ".join(sorted(v["doms"]))[:70], did(v["did"]), day(v["first"]), day(v["last"]))
+                for k, v in sorted(by_net.items(), key=lambda x: -x[1]["bad"])[:30]]
+    ip_rows = [(k[0], k[1], k[2], v["bad"], did(v["did"]), day(v["first"]), day(v["last"]))
+               for k, v in sorted(by_ip.items(), key=lambda x: -x[1]["bad"])[:30]]
+    country_rows = [(k, len(v["ips"]), v["bad"]) for k, v in sorted(by_country.items(), key=lambda x: -x[1]["bad"])[:15]]
+    total_bad = sum(v["bad"] for v in by_dom.values())
+    total_ips = len(set().union(*[v["ips"] for v in by_dom.values()])) if by_dom else 0
+    total_all = sum(v["all"] for v in by_dom.values())
+    rejected = sum(v["did"].get("reject", 0) for v in by_dom.values())
+    tiles = [
+        tile("Messages reported", "{:,}".format(total_all), "across %d domains since %s" % (len(by_dom), e(day(first_report) or "no reports yet"))),
+        tile("Not our servers", "{:,}".format(total_ips), "sent %s messages as our domains" % "{:,}".format(total_bad)),
+        tile("Rejected by receivers", "{:,}".format(rejected),
+             ("%d%% of the mail that was not ours" % round(100 * rejected / total_bad)) if total_bad else "nothing to reject"),
+        tile("Networks involved", "{:,}".format(len(by_net)), "hosting and broadband providers"),
+    ]
+    page = ['<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<meta name="robots" content="noindex, nofollow"><meta http-equiv="refresh" content="3600">'
+            '<link rel="stylesheet" href="/dashboard.css?v=%d"><title>History - Reports mailbox</title></head><body>'
+            '<div class="container"><div class="header">%s<h1>History</h1>'
+            '<p>Who sent mail as our domains, last 13 months &middot; updated %s</p></div>' % (
+                zlib.crc32(CSS.encode()), nav("history"), e(when(now))),
+            '<div class="tiles">', "".join(tiles), "</div>",
+            '<div class="section-title">Messages from servers that are not ours, by month</div>',
+            bar_chart([(label(k), v["bad"]) for k, v in by_month.items()]),
+            '<div class="section-title">Month by month</div>',
+            table(["Month", "Messages#", "Our servers#", "Forwarded genuine#", "Not ours#", "Servers#", "Receivers did"], month_rows, ""),
+            '<div class="section-title">By domain, last 13 months</div>',
+            table(["Domain", "Messages#", "Our servers#", "Forwarded genuine#", "Not ours#", "Servers#", "Receivers did", "Last not-ours"],
+                  dom_rows, "No DMARC reports on record."),
+            '<div class="section-title">Networks the not-ours mail came from, top 30</div>',
+            table(["Network", "Servers#", "Messages#", "Domains used", "Receivers did", "First seen", "Last seen"], net_rows,
+                  "No server outside our own sent mail as one of our domains."),
+            '<p class="note">A network is the hosting or broadband company the sending address belongs to. '
+            'This is who an abuse report goes to. %d networks in all.</p>' % len(by_net),
+            '<div class="section-title">Busiest not-ours servers, top 30</div>',
+            table(["Domain used", "Sending address", "Network", "Messages#", "Receivers did", "First seen", "Last seen"], ip_rows, "None."),
+            '<div class="section-title">By country, top 15</div>',
+            table(["Country", "Servers#", "Messages#"], country_rows, "None."),
+            '<p class="note">How to read this page: a server counts as ours if it is on the domain\'s list of allowed servers '
+            '<em>as that list stands today</em>, so a host we used in the past and have since left shows as not ours. '
+            '"Forwarded genuine" is our own signed mail passed on by someone else\'s server. Figures come from the DMARC reports '
+            'receivers send us, so they cover only mail sent to receivers that report. Times are UK time.</p>',
+            '</div></body></html>']
+    return "".join(page)
 
 
 def main():
@@ -285,15 +417,16 @@ def main():
         "SELECT received, from_domain, sender_name, detail, stored FROM messages WHERE disposition LIKE 'quarantined%' "
         "ORDER BY id DESC LIMIT 30")]
     last_msg = q("SELECT max(received) FROM messages")[0][0]
+    history_page = history(q, auth, geo, conf, now)
     db.close()
 
     page = ['<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="robots" content="noindex, nofollow"><meta http-equiv="refresh" content="900">'
             '<link rel="stylesheet" href="/dashboard.css?v=%d"><title>Reports mailbox</title></head><body>'
-            '<div class="container"><div class="header"><a class="signout" href="/auth/logout">Sign out</a><h1>Reports mailbox</h1>'
+            '<div class="container"><div class="header">%s<h1>Reports mailbox</h1>'
             '<p>%s &middot; updated %s &middot; last mail %s</p></div>' % (
-                zlib.crc32(CSS.encode()), e(conf["domain"]), e(when(now)), e(when(last_msg))),
+                zlib.crc32(CSS.encode()), nav("now"), e(conf["domain"]), e(when(now)), e(when(last_msg))),
             '<div class="tiles">', "".join(tiles), "</div>",
             '<div class="section-title">Expected arrivals</div>',
             table(["What", "How often", "Last arrived", "Status"], exp_rows, "No expected arrivals are defined yet."),
@@ -334,7 +467,7 @@ def main():
              'automatically. Proposed fixes and abuse reports are not built yet.</footer></div></body></html>']
 
     os.makedirs(OUT, exist_ok=True)
-    for name, body in (("dashboard.css", CSS), ("index.html", "".join(page)), ("robots.txt", "User-agent: *\nDisallow: /\n")):
+    for name, body in (("dashboard.css", CSS), ("index.html", "".join(page)), ("history.html", history_page), ("robots.txt", "User-agent: *\nDisallow: /\n")):
         tmp = os.path.join(OUT, "." + name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(body)
