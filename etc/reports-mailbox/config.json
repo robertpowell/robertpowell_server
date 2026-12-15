@@ -67,5 +67,9 @@
       "every_hours": 72,
       "since": 1797355510
     }
-  ]
+  ],
+  "forward": {
+    "domain": "in.reports.robertpowell.co",
+    "local": "fwd-b38e0584361f"
+  }
 }

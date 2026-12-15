@@ -373,6 +373,18 @@ def handle(conf, db, name):
     msg = email.message_from_bytes(raw, policy=email.policy.compat32)
     local, _, rdom = env["rcpt"].lower().rpartition("@")
     kind = conf["addresses"].get(local) if rdom == conf["domain"] else None
+    forwarded = False
+    fwd = conf.get("forward")
+    if kind is None and fwd and rdom == fwd["domain"] and local == fwd["local"]:
+        # Sent on by the Fastmail rule (mail Fastmail kept in-house, or took while this box was
+        # down). The address it was first sent to is read from To/Cc; the sender check below is
+        # the same as for direct mail, because forwarding keeps the original signature.
+        forwarded = True
+        for _, addr in email.utils.getaddresses([str(v) for v in (msg.get_all("To") or []) + (msg.get_all("Cc") or [])])[:50]:
+            l2, _, d2 = addr.lower().rpartition("@")
+            if d2 == conf["domain"] and l2 in conf["addresses"]:
+                kind = conf["addresses"][l2]
+                break
     sender, from_addr, from_domain, dkim, passing = classify_sender(conf, env, msg)
     row = {"received": env["received"], "queue_id": env["queue_id"], "client": text(env["client"], 60),
            "env_from": text(env["sender"], 320), "rcpt": text(env["rcpt"], 320), "kind": kind,
@@ -401,6 +413,8 @@ def handle(conf, db, name):
             else:
                 detail = "stored, no parser for this address yet"
             stored = keep(eml, "store/" + kind, name + ".eml")
+            if forwarded:
+                detail = "forwarded by Fastmail; " + detail
             db.execute("UPDATE messages SET detail=?, stored=? WHERE id=?", (detail, stored, mid))
         except Reject as e:
             stored = keep(eml, "quarantine", name + ".eml")

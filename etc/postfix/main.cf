@@ -50,5 +50,5 @@ cyrus_sasl_config_path = /etc/postfix/sasl
 reportsbox_destination_concurrency_limit = 2
 reportsbox_destination_recipient_limit = 1
 transport_maps = hash:/etc/postfix/transport
-virtual_mailbox_domains = reports.robertpowell.co
+virtual_mailbox_domains = reports.robertpowell.co, in.reports.robertpowell.co
 virtual_mailbox_maps = static:reports

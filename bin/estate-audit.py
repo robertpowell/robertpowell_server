@@ -54,7 +54,7 @@ SPF_KNOWN = {"ip4:178.62.75.145", "ip4:188.166.137.38", "ip6:2a03:b0c0:1:e0:0:1:
 # port 25 (STARTTLS, valid certificate) instead of as a web host.
 # The same name serves the dashboard (address-restricted + login): IPv4 only on purpose, because
 # the home allow-list is an IPv4 address, and it has real MX records instead of a null MX.
-MAIL_SUBDOMAINS = {"reports.robertpowell.co"}
+MAIL_SUBDOMAINS = {"reports.robertpowell.co", "in.reports.robertpowell.co"}
 MAIL_HOSTS = {"mx.reports.robertpowell.co"}
 
 
