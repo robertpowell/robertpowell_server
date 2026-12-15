@@ -48,6 +48,34 @@ SPF_KNOWN = {"ip4:178.62.75.145", "ip4:188.166.137.38", "ip6:2a03:b0c0:1:e0:0:1:
              "ip4:46.101.0.165", "ip6:2a03:b0c0:1:e0:0:1:2a66:1001", "include:spf.messagingengine.com",
              "ip4:139.59.187.32"}
 
+# Reports mailbox (ROP-401, 15 Dec 2026). reports.robertpowell.co receives mail on this box
+# (Fastmail second), so it may carry its own MX records, and mx.reports.robertpowell.co is a
+# mail-only host: IPv4 only (DigitalOcean blocks port 25 over IPv6), no website. It is checked on
+# port 25 (STARTTLS, valid certificate) instead of as a web host.
+MAIL_SUBDOMAINS = {"reports.robertpowell.co"}
+MAIL_HOSTS = {"mx.reports.robertpowell.co"}
+
+
+def smtp_cert_days(host):
+    """Days left on the certificate a mail host serves after STARTTLS, verified for its name."""
+    import socket, ssl, datetime
+    addr = dig("A", host, "@" + RESOLVER)          # same public resolver as every other check
+    if not addr:
+        raise RuntimeError("no address")
+    s = socket.create_connection((addr[0], 25), timeout=20)
+    try:
+        s.recv(1000); s.sendall(b"EHLO robertpowell.net\r\n"); s.recv(4000)
+        s.sendall(b"STARTTLS\r\n")
+        if not s.recv(1000).startswith(b"220"):
+            raise RuntimeError("STARTTLS refused")
+        t = ssl.create_default_context().wrap_socket(s, server_hostname=host)
+        exp = datetime.datetime.strptime(t.getpeercert()["notAfter"], "%b %d %H:%M:%S %Y %Z")
+        t.close()
+        return (exp - datetime.datetime.utcnow()).days
+    finally:
+        s.close()
+
+
 # Known and accepted: (zone regex, message regex, why). These show in the weekly report as accepted,
 # never as failures. Delete a line when its reason goes away.
 ACCEPTED = [
@@ -208,7 +236,21 @@ def audit():
 
         # --- web hosts
         hosts = sorted({r["name"] for r in rs if r["type"] in ("A", "AAAA", "CNAME")
-                        and "_domainkey" not in r["name"] and not r["name"].startswith("*")})
+                        and "_domainkey" not in r["name"] and not r["name"].startswith("*")
+                        and r["name"] not in MAIL_HOSTS})
+        for h in sorted(MAIL_HOSTS & {r["name"] for r in rs}):
+            mine = [r for r in rs if r["name"] == h]
+            for r in mine:
+                if r["type"] in ("A", "AAAA") and r["content"] not in BOXES:
+                    bad("MX", f"{h}: points at unknown address {r['content']}")
+            if not any(r["type"] == "TXT" and "v=spf1 -all" in r["content"] for r in mine):
+                bad("Named hosts", f"{h}: no SPF -all of its own")
+            try:
+                d = smtp_cert_days(h)
+                if d < CERT_SHORT_MIN_DAYS:
+                    bad("Certificates", f"{h}: mail certificate expires in {d} days")
+            except Exception as ex:
+                bad("MX", f"{h}: port 25 STARTTLS check failed ({type(ex).__name__}: {str(ex)[:80]})")
         mindays = None
         for h in hosts:
             mine = [r for r in rs if r["name"] == h]
@@ -262,7 +304,7 @@ def audit():
         for r in mx:
             if r["content"] != "." and not dig("A", r["content"], "@" + RESOLVER):
                 bad("MX", f"MX target does not resolve: {r['content']}")
-            if r["content"] != "." and r["name"] not in (n, "*." + n):
+            if r["content"] != "." and r["name"] not in (n, "*." + n) and r["name"] not in MAIL_SUBDOMAINS:
                 bad("MX", f"MX on unexpected name {r['name']}")
         if wmx and wmx != apexmx:
             bad("MX", f"wildcard MX {wmx} differs from apex {apexmx}")

@@ -1,0 +1,2 @@
+# reports mailbox (ROP-401): everything for this domain goes to the intake script, nothing is delivered to a mailbox
+reports.robertpowell.co    reportsbox:

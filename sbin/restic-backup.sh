@@ -50,7 +50,8 @@ systemctl list-unit-files --state=enabled --no-legend > "$PRE/enabled-units.txt"
 
 restic backup --quiet --tag nightly --exclude-file=/etc/restic/excludes \
     /etc /root /home /var/www /opt/ropo-blog /var/spool/cron \
-    /usr/local/bin /usr/local/sbin /mnt/ropo_volume/robertpowell-migration "$PRE" \
+    /usr/local/bin /usr/local/sbin /usr/local/lib/reports-mailbox /var/lib/reports-mailbox \
+    /mnt/ropo_volume/robertpowell-migration "$PRE" \
     >> "$LOG" 2>&1
 rc=$?
 # 3 = snapshot made but some files could not be read (warnings). Anything else is a failure.

@@ -1,0 +1,40 @@
+[Unit]
+Description=Reports mailbox: parse spooled mail into records (no network, unprivileged)
+Documentation=https://linear.app/ropo/issue/ROP-401
+
+[Service]
+Type=oneshot
+User=reportsmail
+Group=reportsmail
+ExecStart=/usr/local/lib/reports-mailbox/process.py
+UMask=0027
+# every message is attacker-controlled input: no network, read-only system, no privileges
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ReadWritePaths=/var/lib/reports-mailbox
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+MemoryMax=768M
+CPUQuota=80%
+TimeoutStartSec=600
+Nice=10

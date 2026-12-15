@@ -1,0 +1,10 @@
+[Unit]
+Description=Reports mailbox: hourly safety-net run of the parser
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=120
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

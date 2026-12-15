@@ -75,6 +75,9 @@ table inet geoip-filter {
         ct state established,related accept
         meta l4proto icmp accept
         meta l4proto icmpv6 accept
+        # Reports mailbox (ROP-401): inbound mail comes from any country (Google, Microsoft, ...);
+        # Postfix accepts it for reports.robertpowell.co only and the parser checks every sender.
+        ip daddr 178.62.75.145 tcp dport 25 accept
         ip saddr @whitelist_v4 accept
         ip6 saddr @whitelist_v6 accept
         ip saddr @allowed_v4 accept

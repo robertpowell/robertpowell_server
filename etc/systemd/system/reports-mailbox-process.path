@@ -1,0 +1,9 @@
+[Unit]
+Description=Reports mailbox: run the parser when mail lands in the spool
+
+[Path]
+DirectoryNotEmpty=/var/lib/reports-mailbox/spool/new
+Unit=reports-mailbox-process.service
+
+[Install]
+WantedBy=multi-user.target

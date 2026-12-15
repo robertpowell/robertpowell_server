@@ -1,0 +1,8 @@
+version: STSv1
+mode: enforce
+mx: mx.reports.robertpowell.co
+mx: in1-smtp.messagingengine.com
+mx: in2-smtp.messagingengine.com
+mx: eu1-smtp.messagingengine.com
+mx: eu2-smtp.messagingengine.com
+max_age: 604800

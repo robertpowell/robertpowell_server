@@ -6,7 +6,7 @@
   "services": ["apache2", "php8.5-fpm", "mysql", "postfix", "opendkim", "fail2ban", "ufw",
                "geoip-nftables", "ropo-blog", "cron", "rsyslog", "unattended-upgrades", "ssh",
                "tailscaled", "do-agent", "snap.canonical-livepatch.canonical-livepatchd"],
-  "ports": ["0.0.0.0:22", "*:80", "*:443", "127.0.0.1:25", "127.0.0.1:3306"],
+  "ports": ["0.0.0.0:22", "*:80", "*:443", "127.0.0.1:25", "178.62.75.145:25", "127.0.0.1:3306"],
   "nft_tables": ["inet geoip-filter", "inet f2b-table"],
   "min_jails": 13,
   "livepatch": true,

@@ -1,0 +1,443 @@
+#!/usr/bin/python3 -I
+"""reports-mailbox processor: turns spooled mail into rows in reports.db.
+
+Runs as the unprivileged user reportsmail from a systemd unit with no network and a read-only
+system (see reports-mailbox-process.service). Every message is attacker-controlled input:
+  * nothing in a message is ever executed, fetched, or followed;
+  * only strict, size-capped parsers touch the content (DMARC aggregate XML, TLS-RPT JSON);
+  * mail to an address that is not defined, or from a sender that is not known and
+    DKIM-authenticated, is recorded (headers and size only) and the body is deleted.
+"""
+import email, email.policy, email.utils, gzip, hashlib, io, ipaddress, json, os, re, sqlite3, sys, time, zipfile, zlib
+
+from defusedxml import ElementTree as DET
+
+BASE = "/var/lib/reports-mailbox"
+CONF = "/etc/reports-mailbox/config.json"
+SPOOL_NEW = BASE + "/spool/new"
+DB = BASE + "/reports.db"
+
+MAX_PAYLOAD = 60 * 1024 * 1024      # decompressed report size cap
+MAX_PARTS = 20
+MAX_ROWS = 50000
+BATCH = 500                          # messages per run
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY, received INTEGER NOT NULL, queue_id TEXT, client TEXT, env_from TEXT,
+  rcpt TEXT, kind TEXT, from_addr TEXT, from_domain TEXT, dkim TEXT, dkim_domains TEXT,
+  sender_name TEXT, size INTEGER, sha256 TEXT, subject TEXT, message_id TEXT,
+  disposition TEXT NOT NULL, detail TEXT, stored TEXT);
+CREATE INDEX IF NOT EXISTS messages_received ON messages(received);
+CREATE INDEX IF NOT EXISTS messages_disposition ON messages(disposition);
+CREATE TABLE IF NOT EXISTS dmarc_reports (
+  id INTEGER PRIMARY KEY, message_id INTEGER REFERENCES messages(id), org TEXT, org_email TEXT,
+  report_id TEXT, date_begin INTEGER, date_end INTEGER, domain TEXT, adkim TEXT, aspf TEXT,
+  p TEXT, sp TEXT, pct INTEGER, UNIQUE(org, report_id, domain));
+CREATE TABLE IF NOT EXISTS dmarc_rows (
+  id INTEGER PRIMARY KEY, report INTEGER NOT NULL REFERENCES dmarc_reports(id) ON DELETE CASCADE,
+  source_ip TEXT, count INTEGER, disposition TEXT, dkim TEXT, spf TEXT, header_from TEXT,
+  envelope_from TEXT, auth_dkim TEXT, auth_spf TEXT);
+CREATE INDEX IF NOT EXISTS dmarc_rows_report ON dmarc_rows(report);
+CREATE TABLE IF NOT EXISTS tls_reports (
+  id INTEGER PRIMARY KEY, message_id INTEGER REFERENCES messages(id), org TEXT, report_id TEXT,
+  date_begin INTEGER, date_end INTEGER, contact TEXT, UNIQUE(org, report_id));
+CREATE TABLE IF NOT EXISTS tls_policies (
+  id INTEGER PRIMARY KEY, report INTEGER NOT NULL REFERENCES tls_reports(id) ON DELETE CASCADE,
+  policy_type TEXT, policy_domain TEXT, mx_hosts TEXT, ok INTEGER, failed INTEGER);
+CREATE TABLE IF NOT EXISTS tls_failures (
+  id INTEGER PRIMARY KEY, policy INTEGER NOT NULL REFERENCES tls_policies(id) ON DELETE CASCADE,
+  result_type TEXT, sending_ip TEXT, receiving_mx TEXT, receiving_ip TEXT, count INTEGER, detail TEXT);
+CREATE TABLE IF NOT EXISTS expected (
+  id INTEGER PRIMARY KEY, name TEXT UNIQUE, kind TEXT, sender TEXT, domain TEXT,
+  every_hours INTEGER, last_seen INTEGER, note TEXT);
+"""
+
+DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+ENUMS = {
+    "disposition": {"none", "quarantine", "reject"},
+    "result": {"pass", "fail"},
+    "align": {"r", "s"},
+    "dkim_result": {"none", "pass", "fail", "policy", "neutral", "temperror", "permerror"},
+    "spf_result": {"none", "neutral", "pass", "fail", "softfail", "temperror", "permerror", "unknown"},
+}
+
+
+class Reject(Exception):
+    """The message does not parse as what its address expects; kept in quarantine and flagged."""
+
+
+def text(v, n=200):
+    """Free text from a message: one line, printable, capped. Stored as data, never acted on."""
+    if v is None:
+        return None
+    v = "".join(ch if ch.isprintable() else " " for ch in str(v))
+    return " ".join(v.split())[:n]
+
+
+def dom(v):
+    v = (v or "").strip().lower().rstrip(".")
+    return v if DOMAIN_RE.match(v) else None
+
+
+def ip(v):
+    try:
+        return str(ipaddress.ip_address((v or "").strip()))
+    except ValueError:
+        return None
+
+
+def enum(v, kind):
+    v = (v or "").strip().lower()
+    return v if v in ENUMS[kind] else None
+
+
+def num(v, lo=0, hi=2**40):
+    try:
+        n = int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+    return n if lo <= n <= hi else None
+
+
+def under(domain, org):
+    return domain == org or domain.endswith("." + org)
+
+
+# ---------- authentication -------------------------------------------------------------------
+
+def our_auth_results(msg, authserv):
+    """DKIM results recorded by OUR mail server. OpenDKIM strips any incoming header carrying our
+    name, and its own header sits above everything the sender wrote, so only headers that come
+    before the second Received line are believed."""
+    out, received = [], 0
+    for name, value in msg.raw_items():
+        lname = name.lower()
+        if lname == "received":
+            received += 1
+            if received >= 2:
+                break
+        elif lname == "authentication-results":
+            v = " ".join(str(value).split())
+            v = re.sub(r"\([^()]*\)", " ", v)          # comments may hold ';' (e.g. "2048-bit key; unprotected")
+            if v.split(";", 1)[0].strip().lower() != authserv:
+                continue
+            for part in v.split(";")[1:]:
+                m = re.match(r"\s*dkim=([a-z]+)\b", part)
+                d = re.search(r"\bheader\.d=([^\s;]+)", part)
+                if m:
+                    out.append((m.group(1), dom(d.group(1)) if d else None))
+    return out
+
+
+def classify_sender(conf, env, msg):
+    """-> (sender_name or None, from_addr, from_domain, dkim summary, passing domains)"""
+    frm = email.utils.getaddresses([str(msg.get("From", ""))])
+    from_addr = frm[0][1].lower() if len(frm) == 1 else ""
+    from_domain = dom(from_addr.rsplit("@", 1)[-1]) if "@" in from_addr else None
+    results = our_auth_results(msg, conf["authserv_id"].lower())
+    passing = sorted({d for r, d in results if r == "pass" and d})
+    summary = ",".join(sorted({r for r, _ in results})) or "none"
+    if env["client"] in ("", "local", "127.0.0.1", "::1"):
+        # injected on this box (sendmail/pickup); never reaches us from the network this way
+        return ("this box" if conf.get("trust_local") and from_domain in conf["own_domains"] else None,
+                from_addr, from_domain, "local", passing)
+    if not from_domain:
+        return None, from_addr, None, summary, passing
+    for org, label in conf["known_senders"].items():
+        if under(from_domain, org) and any(under(d, org) for d in passing):
+            return label, from_addr, from_domain, summary, passing
+    return None, from_addr, from_domain, summary, passing
+
+
+# ---------- payload extraction ---------------------------------------------------------------
+
+def bounded_gunzip(data):
+    d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = d.decompress(data, MAX_PAYLOAD + 1)
+    if len(out) > MAX_PAYLOAD or d.unconsumed_tail:
+        raise Reject("decompressed report too large")
+    return out
+
+
+def bounded_unzip(data):
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise Reject("bad zip")
+    files = [i for i in z.infolist() if not i.is_dir()]
+    if len(files) != 1:
+        raise Reject("zip must hold exactly one file")
+    if files[0].file_size > MAX_PAYLOAD:
+        raise Reject("decompressed report too large")
+    with z.open(files[0]) as f:
+        out = f.read(MAX_PAYLOAD + 1)
+    if len(out) > MAX_PAYLOAD:
+        raise Reject("decompressed report too large")
+    return out
+
+
+def payloads(msg):
+    """Candidate report bodies, decompressed, as bytes."""
+    found = []
+    for i, part in enumerate(msg.walk()):
+        if i > MAX_PARTS:
+            raise Reject("too many MIME parts")
+        if part.is_multipart():
+            continue
+        try:
+            data = part.get_payload(decode=True) or b""
+        except Exception:
+            continue
+        if not data:
+            continue
+        if data[:2] == b"\x1f\x8b":
+            found.append(bounded_gunzip(data))
+        elif data[:4] == b"PK\x03\x04":
+            found.append(bounded_unzip(data))
+        elif len(data) <= MAX_PAYLOAD:
+            found.append(data)
+    return found
+
+
+# ---------- DMARC aggregate report -----------------------------------------------------------
+
+def parse_dmarc(conf, msg):
+    for data in payloads(msg):
+        head = data[:4096].lstrip(b"\xef\xbb\xbf \t\r\n")
+        if not head.startswith(b"<") or b"<feedback" not in data[:65536]:
+            continue
+        try:
+            root = DET.fromstring(data, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+        except Exception as e:
+            raise Reject("XML refused: %s" % type(e).__name__)
+        if root.tag.split("}")[-1] != "feedback":
+            raise Reject("not a DMARC feedback document")
+        return dmarc_fields(conf, strip_ns(root))
+    raise Reject("no DMARC XML found")
+
+
+def strip_ns(root):
+    for el in root.iter():
+        if isinstance(el.tag, str):
+            el.tag = el.tag.split("}")[-1]
+    return root
+
+
+def dmarc_fields(conf, root):
+    g = lambda el, path: (el.findtext(path) if el is not None else None)
+    meta, pol = root.find("report_metadata"), root.find("policy_published")
+    domain = dom(g(pol, "domain"))
+    if domain is None or not any(under(domain, d) for d in conf["own_domains"]):
+        raise Reject("report is not about one of our domains")
+    rep = {
+        "org": text(g(meta, "org_name"), 120), "org_email": text(g(meta, "email"), 200),
+        "report_id": text(g(meta, "report_id"), 200),
+        "date_begin": num(g(meta, "date_range/begin")), "date_end": num(g(meta, "date_range/end")),
+        "domain": domain, "adkim": enum(g(pol, "adkim"), "align"), "aspf": enum(g(pol, "aspf"), "align"),
+        "p": enum(g(pol, "p"), "disposition"), "sp": enum(g(pol, "sp"), "disposition"),
+        "pct": num(g(pol, "pct"), 0, 100),
+    }
+    if not rep["org"] or not rep["report_id"] or rep["date_begin"] is None or rep["date_end"] is None:
+        raise Reject("report metadata incomplete")
+    rows = []
+    for rec in root.findall("record"):
+        if len(rows) >= MAX_ROWS:
+            raise Reject("too many records")
+        src = ip(g(rec, "row/source_ip"))
+        count = num(g(rec, "row/count"), 0, 10**9)
+        if src is None or count is None:
+            raise Reject("record without a valid source address or count")
+        ad = [{"domain": dom(a.findtext("domain")), "selector": text(a.findtext("selector"), 80),
+               "result": enum(a.findtext("result"), "dkim_result")}
+              for a in rec.findall("auth_results/dkim")][:20]
+        asp = [{"domain": dom(a.findtext("domain")), "scope": text(a.findtext("scope"), 20),
+                "result": enum(a.findtext("result"), "spf_result")}
+               for a in rec.findall("auth_results/spf")][:20]
+        rows.append((src, count, enum(g(rec, "row/policy_evaluated/disposition"), "disposition"),
+                     enum(g(rec, "row/policy_evaluated/dkim"), "result"),
+                     enum(g(rec, "row/policy_evaluated/spf"), "result"),
+                     dom(g(rec, "identifiers/header_from")), dom(g(rec, "identifiers/envelope_from")),
+                     json.dumps(ad), json.dumps(asp)))
+    return rep, rows
+
+
+def store_dmarc(db, mid, rep, rows):
+    cur = db.execute(
+        "INSERT OR IGNORE INTO dmarc_reports (message_id,org,org_email,report_id,date_begin,date_end,"
+        "domain,adkim,aspf,p,sp,pct) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (mid, rep["org"], rep["org_email"], rep["report_id"], rep["date_begin"], rep["date_end"],
+         rep["domain"], rep["adkim"], rep["aspf"], rep["p"], rep["sp"], rep["pct"]))
+    if cur.rowcount == 0:
+        return "duplicate report"
+    db.executemany("INSERT INTO dmarc_rows (report,source_ip,count,disposition,dkim,spf,header_from,"
+                   "envelope_from,auth_dkim,auth_spf) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   [(cur.lastrowid,) + r for r in rows])
+    return "%d rows, %d messages" % (len(rows), sum(r[1] for r in rows))
+
+
+# ---------- TLS report (RFC 8460) ------------------------------------------------------------
+
+def rfc3339(v):
+    m = re.match(r"^(\d{4})-(\d\d)-(\d\d)[Tt ](\d\d):(\d\d):(\d\d)(?:\.\d+)?(Z|z|[+-]\d\d:\d\d)$", str(v or ""))
+    if not m:
+        return None
+    import calendar
+    t = calendar.timegm(tuple(int(x) for x in m.groups()[:6]) + (0, 0, 0))
+    z = m.group(7)
+    if z not in ("Z", "z"):
+        off = (int(z[1:3]) * 3600 + int(z[4:6]) * 60) * (1 if z[0] == "+" else -1)
+        t -= off
+    return t
+
+
+def parse_tls(conf, msg):
+    for data in payloads(msg):
+        if not data[:64].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{"):
+            continue
+        try:
+            doc = json.loads(data.decode("utf-8"))
+        except Exception as e:
+            raise Reject("JSON refused: %s" % type(e).__name__)
+        if not isinstance(doc, dict) or "policies" not in doc:
+            continue
+        dr = doc.get("date-range") if isinstance(doc.get("date-range"), dict) else {}
+        rep = {"org": text(doc.get("organization-name"), 120), "report_id": text(doc.get("report-id"), 200),
+               "date_begin": rfc3339(dr.get("start-datetime")), "date_end": rfc3339(dr.get("end-datetime")),
+               "contact": text(doc.get("contact-info"), 200)}
+        if not rep["org"] or not rep["report_id"]:
+            raise Reject("report metadata incomplete")
+        pols = []
+        plist = doc["policies"] if isinstance(doc["policies"], list) else []
+        if not plist or len(plist) > 200:
+            raise Reject("no policies, or too many")
+        for p in plist:
+            if not isinstance(p, dict):
+                raise Reject("malformed policy")
+            pol = p.get("policy") if isinstance(p.get("policy"), dict) else {}
+            summ = p.get("summary") if isinstance(p.get("summary"), dict) else {}
+            pdom = dom(pol.get("policy-domain"))
+            if pdom is None or not any(under(pdom, d) for d in conf["own_domains"]):
+                raise Reject("report is not about one of our domains")
+            mx = pol.get("mx-host") if isinstance(pol.get("mx-host"), list) else []
+            fails = []
+            fl = p.get("failure-details") if isinstance(p.get("failure-details"), list) else []
+            if len(fl) > 5000:
+                raise Reject("too many failure details")
+            for f in fl:
+                if isinstance(f, dict):
+                    fails.append((text(f.get("result-type"), 60), ip(f.get("sending-mta-ip")),
+                                  text(f.get("receiving-mx-hostname"), 255), ip(f.get("receiving-ip")),
+                                  num(f.get("failed-session-count"), 0, 10**9),
+                                  text(f.get("failure-reason-code") or f.get("additional-information"), 300)))
+            pols.append((text(pol.get("policy-type"), 20), pdom,
+                         json.dumps([text(m, 255) for m in mx[:20]]),
+                         num(summ.get("total-successful-session-count"), 0, 10**12) or 0,
+                         num(summ.get("total-failure-session-count"), 0, 10**12) or 0, fails))
+        return rep, pols
+    raise Reject("no TLS report JSON found")
+
+
+def store_tls(db, mid, rep, pols):
+    cur = db.execute("INSERT OR IGNORE INTO tls_reports (message_id,org,report_id,date_begin,date_end,contact)"
+                     " VALUES (?,?,?,?,?,?)",
+                     (mid, rep["org"], rep["report_id"], rep["date_begin"], rep["date_end"], rep["contact"]))
+    if cur.rowcount == 0:
+        return "duplicate report"
+    rid = cur.lastrowid
+    for p in pols:
+        c = db.execute("INSERT INTO tls_policies (report,policy_type,policy_domain,mx_hosts,ok,failed)"
+                       " VALUES (?,?,?,?,?,?)", (rid,) + p[:5])
+        db.executemany("INSERT INTO tls_failures (policy,result_type,sending_ip,receiving_mx,receiving_ip,"
+                       "count,detail) VALUES (?,?,?,?,?,?,?)", [(c.lastrowid,) + f for f in p[5]])
+    return "%d policies, %d ok, %d failed" % (len(pols), sum(p[3] for p in pols), sum(p[4] for p in pols))
+
+
+# ---------- main loop ------------------------------------------------------------------------
+
+def keep(src, sub, name):
+    d = os.path.join(BASE, sub, time.strftime("%Y/%m", time.gmtime()))
+    os.makedirs(d, mode=0o750, exist_ok=True)
+    dst = os.path.join(d, name)
+    os.rename(src, dst)
+    return os.path.relpath(dst, BASE)
+
+
+def handle(conf, db, name):
+    eml, envf = os.path.join(SPOOL_NEW, name + ".eml"), os.path.join(SPOOL_NEW, name + ".json")
+    with open(envf) as f:
+        env = json.load(f)
+    with open(eml, "rb") as f:
+        raw = f.read()
+    msg = email.message_from_bytes(raw, policy=email.policy.compat32)
+    local, _, rdom = env["rcpt"].lower().rpartition("@")
+    kind = conf["addresses"].get(local) if rdom == conf["domain"] else None
+    sender, from_addr, from_domain, dkim, passing = classify_sender(conf, env, msg)
+    row = {"received": env["received"], "queue_id": env["queue_id"], "client": text(env["client"], 60),
+           "env_from": text(env["sender"], 320), "rcpt": text(env["rcpt"], 320), "kind": kind,
+           "from_addr": text(from_addr, 320), "from_domain": from_domain, "dkim": dkim,
+           "dkim_domains": ",".join(passing)[:500], "sender_name": sender, "size": env["size"],
+           "sha256": hashlib.sha256(raw).hexdigest(), "subject": text(msg.get("Subject"), 200),
+           "message_id": text(msg.get("Message-ID"), 200), "detail": None, "stored": None}
+    if kind is None:
+        row["disposition"] = "dropped: address not defined"
+    elif sender is None:
+        row["disposition"] = "dropped: sender not known" if not passing else "dropped: sender not on the list"
+    else:
+        row["disposition"] = "accepted"
+    cols = list(row)
+    cur = db.execute("INSERT INTO messages (%s) VALUES (%s)" % (",".join(cols), ",".join("?" * len(cols))),
+                     [row[c] for c in cols])
+    mid = cur.lastrowid
+    if row["disposition"] != "accepted":
+        os.unlink(eml)                                   # headers and size are recorded; body is not kept
+    else:
+        try:
+            if kind == "dmarc":
+                detail = store_dmarc(db, mid, *parse_dmarc(conf, msg))
+            elif kind == "tlsrpt":
+                detail = store_tls(db, mid, *parse_tls(conf, msg))
+            else:
+                detail = "stored, no parser for this address yet"
+            stored = keep(eml, "store/" + kind, name + ".eml")
+            db.execute("UPDATE messages SET detail=?, stored=? WHERE id=?", (detail, stored, mid))
+        except Reject as e:
+            stored = keep(eml, "quarantine", name + ".eml")
+            db.execute("UPDATE messages SET disposition='quarantined: did not parse', detail=?, stored=? WHERE id=?",
+                       (text(str(e), 200), stored, mid))
+    db.commit()
+    os.unlink(envf)
+    return row["disposition"]
+
+
+def main():
+    with open(CONF) as f:
+        conf = json.load(f)
+    conf["own_domains"] = [d.lower() for d in conf["own_domains"]]
+    db = sqlite3.connect(DB, timeout=30)
+    db.executescript(SCHEMA)
+    db.execute("PRAGMA foreign_keys=ON")
+    names = sorted(n[:-5] for n in os.listdir(SPOOL_NEW) if n.endswith(".json"))[:BATCH]
+    counts = {}
+    for name in names:
+        try:
+            d = handle(conf, db, name)
+        except Exception as e:                           # never let one message stop the rest
+            db.rollback()
+            d = "error: " + type(e).__name__
+            for ext in (".eml", ".json"):
+                try:
+                    os.rename(os.path.join(SPOOL_NEW, name + ext),
+                              os.path.join(BASE, "quarantine", name + ext + ".error"))
+                except OSError:
+                    pass
+        counts[d] = counts.get(d, 0) + 1
+    if counts:
+        print("processed %d: %s" % (len(names), "; ".join("%s x%d" % kv for kv in sorted(counts.items()))))
+    db.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

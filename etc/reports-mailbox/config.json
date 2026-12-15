@@ -1,0 +1,41 @@
+{
+  "domain": "reports.robertpowell.co",
+  "authserv_id": "mx.reports.robertpowell.co",
+  "addresses": {
+    "dmarc": "dmarc",
+    "tlsrpt": "tlsrpt",
+    "alerts-eb7718f815": "alerts"
+  },
+  "trust_local": true,
+  "own_domains": [
+    "robertpowell.co", "robertpowell.com", "robertpowell.net", "robertpowell.org", "rpowell.co.uk",
+    "ultrasecret.net", "highlyconfidential.co.uk", "ittybit.co.uk", "mpowell.co.uk", "mpowell.uk",
+    "jopowell.net", "jopowell.co.uk", "jopowell.uk",
+    "oliverpowell.com", "oliverpowell.net", "oliverpowell.co.uk", "oliverpowell.org"
+  ],
+  "known_senders": {
+    "google.com": "Google",
+    "microsoft.com": "Microsoft",
+    "outlook.com": "Microsoft",
+    "yahoo.com": "Yahoo",
+    "fastmaildmarc.com": "Fastmail",
+    "fastmail.com": "Fastmail",
+    "messagingengine.com": "Fastmail",
+    "amazonses.com": "Amazon",
+    "mimecastreport.com": "Mimecast",
+    "comcast.net": "Comcast",
+    "zoho.com": "Zoho",
+    "zoho.eu": "Zoho",
+    "mail.ru": "Mail.ru",
+    "robertpowell.co": "this box",
+    "robertpowell.com": "this box",
+    "robertpowell.net": "this box",
+    "robertpowell.org": "this box",
+    "rpowell.co.uk": "this box",
+    "ultrasecret.net": "this box",
+    "highlyconfidential.co.uk": "this box",
+    "ittybit.co.uk": "this box",
+    "jopowell.net": "this box",
+    "oliverpowell.com": "this box"
+  }
+}

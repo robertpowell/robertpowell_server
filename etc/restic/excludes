@@ -12,3 +12,4 @@
 __pycache__
 *.pyc
 /root/ultrasecret-pgp
+/var/lib/reports-mailbox/spool

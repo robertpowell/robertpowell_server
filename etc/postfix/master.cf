@@ -124,3 +124,35 @@ mailman   unix  -       n       n       -       -       pipe
   flags=FR user=list argv=/usr/lib/mailman/bin/postfix-to-mailman.py
   ${nexthop} ${user}
 
+
+# --- Reports mailbox (ROP-401, 15 Dec 2026) ---------------------------------------------------
+# The ONLY public mail listener on this box: IPv4, port 25, accepts mail for
+# reports.robertpowell.co and nothing else (no relaying). Everything else about this box's mail
+# stays send-only on loopback, as above.
+178.62.75.145:smtp inet n     -       y       -       10      smtpd
+  -o syslog_name=postfix/inbound
+  -o myhostname=mx.reports.robertpowell.co
+  -o smtpd_banner=mx.reports.robertpowell.co\sESMTP
+  -o smtpd_tls_cert_file=/etc/letsencrypt/live/mx.reports.robertpowell.co/fullchain.pem
+  -o smtpd_tls_key_file=/etc/letsencrypt/live/mx.reports.robertpowell.co/privkey.pem
+  -o smtpd_tls_security_level=may
+  -o smtpd_tls_loglevel=1
+  -o smtpd_tls_received_header=yes
+  -o smtpd_sender_restrictions=
+  -o smtpd_relay_restrictions=reject_unauth_destination
+  -o smtpd_recipient_restrictions=reject_unauth_destination,reject_non_fqdn_recipient
+  -o smtpd_data_restrictions=reject_unauth_pipelining
+  -o message_size_limit=15728640
+  -o smtpd_recipient_limit=20
+  -o smtpd_client_connection_count_limit=5
+  -o smtpd_client_connection_rate_limit=30
+  -o smtpd_client_message_rate_limit=60
+  -o smtpd_client_recipient_rate_limit=120
+  -o smtpd_error_sleep_time=2s
+  -o smtpd_soft_error_limit=3
+  -o smtpd_hard_error_limit=6
+  -o smtpd_timeout=60s
+# Hands each message to the intake script as the unprivileged user reportsmail. The script only
+# copies it into a spool; the sandboxed parser decides what is kept. No bounces are generated.
+reportsbox unix -     n       n       -       2       pipe
+  flags=R user=reportsmail:reportsmail argv=/usr/local/lib/reports-mailbox/intake.py ${queue_id} ${client_address} ${sender} ${recipient}
