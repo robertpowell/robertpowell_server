@@ -142,6 +142,10 @@ def classify_sender(conf, env, msg):
     results = our_auth_results(msg, conf["authserv_id"].lower())
     passing = sorted({d for r, d in results if r == "pass" and d})
     summary = ",".join(sorted({r for r, _ in results})) or "none"
+    if env["client"] == "import":
+        # put into the spool by import.py, run by root on this box from files RP supplied; the
+        # network can never produce this value, because Postfix always passes the real client address
+        return "imported", from_addr, from_domain, "import", passing
     if env["client"] in ("", "local", "127.0.0.1", "::1"):
         # injected on this box (sendmail/pickup); never reaches us from the network this way
         return ("this box" if conf.get("trust_local") and from_domain in conf["own_domains"] else None,
@@ -399,6 +403,8 @@ def handle(conf, db, name):
            "dkim_domains": ",".join(passing)[:500], "sender_name": sender, "size": env["size"],
            "sha256": hashlib.sha256(raw).hexdigest(), "subject": text(msg.get("Subject"), 200),
            "message_id": text(msg.get("Message-ID"), 200), "detail": None, "stored": None}
+    if sender == "imported" and kind not in ("dmarc", "tlsrpt"):
+        sender = row["sender_name"] = None
     if sender and sender.startswith(NEW_SENDER) and not (
             conf.get("accept_new_report_senders") and kind in ("dmarc", "tlsrpt")):
         sender = row["sender_name"] = None
