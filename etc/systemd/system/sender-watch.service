@@ -1,0 +1,14 @@
+[Unit]
+Description=Reports mailbox: name new sending servers, alert on a new forger, draft abuse reports
+Documentation=https://linear.app/ropo/issue/ROP-407
+# started by reports-mailbox-process.service (OnSuccess) each time the parser finishes
+StartLimitIntervalSec=60
+StartLimitBurst=100
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/reports-mailbox/sender-watch.py
+StandardOutput=append:/var/log/sender-watch.log
+StandardError=append:/var/log/sender-watch.log
+TimeoutStartSec=1500
+Nice=10

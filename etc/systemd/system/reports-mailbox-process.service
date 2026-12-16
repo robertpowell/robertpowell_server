@@ -6,6 +6,8 @@ StartLimitIntervalSec=60
 StartLimitBurst=100
 Description=Reports mailbox: parse spooled mail into records (no network, unprivileged)
 Documentation=https://linear.app/ropo/issue/ROP-401
+# when the parser finishes, check the new reports for forging servers (needs the network, so it is separate)
+OnSuccess=sender-watch.service
 
 [Service]
 ExecStartPre=/bin/sleep 2

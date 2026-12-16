@@ -1,9 +1,13 @@
 #!/usr/bin/python3 -I
 """reports-mailbox watcher: names the servers that sent as our domains, alerts on a new forger,
-and drafts abuse reports for RP to approve. Run by cron as root; the only part with network access.
+and drafts abuse reports for RP to approve. Run as root; the only part with network access.
 
-  sender-watch.py              the real run
+  sender-watch.py              the real run (does nothing unless the reports have changed)
   sender-watch.py --no-push    do everything except send the push alert
+  sender-watch.py --force      run in full even if nothing has changed
+
+Started by systemd (sender-watch.service) each time the report parser finishes, so an alert
+follows a report within seconds. The parser also runs hourly, which retries a failed lookup or push.
 
 What it does, in order:
   1. Looks up the name (reverse DNS) of every not-ours address the dashboard has not seen named,
@@ -71,6 +75,10 @@ def write_notes(notes):
     os.replace(tmp, senders.NOTES)
 
 
+def rerender():
+    subprocess.run(["systemctl", "start", "--no-block", "reports-mailbox-process.service"], timeout=30)
+
+
 def list_drafts():
     out = []
     if not os.path.isdir(DRAFTS):
@@ -103,6 +111,19 @@ def main():
         log("no list of our own servers yet (authorised.json); nothing done")
         return 1
     db = sqlite3.connect("file:%s?mode=ro" % DB, uri=True, timeout=30)
+    # Started after every parser run. Nothing new in the reports and nothing left over from last
+    # time (a failed lookup or push) means there is nothing to do: refresh the drafts list and stop.
+    sig = list(db.execute("SELECT count(*), coalesce(max(id),0) FROM dmarc_rows").fetchone())
+    before = json.dumps([notes.get("ptr"), notes.get("drafts")], sort_keys=True)
+    prev = senders.load_json(STATE, {})
+    if prev.get("seen_rows") == sig and not prev.get("pending") and "--force" not in sys.argv[1:]:
+        db.close()
+        drafts = list_drafts()
+        if drafts != notes.get("drafts"):
+            notes["drafts"] = drafts
+            write_notes(notes)
+            rerender()
+        return 0
     rows = db.execute(
         "SELECT r.domain, w.source_ip, coalesce(w.count,0), coalesce(w.dkim,''), coalesce(w.disposition,'?'), r.org, "
         "r.date_begin, r.date_end FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report WHERE r.date_begin>?",
@@ -115,13 +136,20 @@ def main():
         if ip not in ptr and ip not in want and not senders.is_ours(auth, dom, ip):
             want.append(ip)
     looked = 0
+    tries = notes.setdefault("tries", {})
     for ip in want[:LOOKUPS_PER_RUN]:
         name = rdns(ip)
-        if name is not None:
-            ptr[ip] = name
-            looked += 1
+        if name is None:                 # no answer at all: three tries, then recorded as having no name
+            tries[ip] = tries.get(ip, 0) + 1
+            if tries[ip] < 3:
+                continue
+            name = ""
+        tries.pop(ip, None)
+        ptr[ip] = name
+        looked += 1
     notes["checked"] = now
     write_notes(notes)
+    pending = len(want) > looked
 
     # 2. sort, then alert on anything new
     sorter = senders.Sorter(conf)
@@ -151,6 +179,8 @@ def main():
         if not push or pushover(title, "\n".join(lines) + more):
             for k, _ in fresh:
                 state["alerted"]["%s %s" % k] = now
+        else:
+            pending = True
     elif first_run:
         for k, s in seen.items():
             state["alerted"]["%s %s" % k] = now       # first run: learn what is already known, no alert
@@ -172,6 +202,7 @@ def main():
             if kind == "forger":
                 state["drafted"][ip] = now
 
+    state["seen_rows"], state["pending"] = sig, pending
     os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     with open(STATE + ".tmp", "w") as f:
         json.dump(state, f)
@@ -181,6 +212,8 @@ def main():
     notes = senders.load_json(senders.NOTES, notes)
     notes["drafts"] = list_drafts()
     write_notes(notes)
+    if json.dumps([notes.get("ptr"), notes.get("drafts")], sort_keys=True) != before:
+        rerender()                       # new names or drafts: rebuild the dashboard now, not in an hour
     waiting = sum(1 for d in notes["drafts"] if d["status"] == "waiting")
     log("ok: %d names looked up (%d still to do), %d forging servers on record, %d new, %d draft(s) waiting%s"
         % (looked, max(0, len(want) - LOOKUPS_PER_RUN), sum(1 for k in seen if k[0] == "forger"), len(fresh),
