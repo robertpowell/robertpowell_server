@@ -272,7 +272,7 @@ def history(q, sorter, geo, conf, now):
     page = ['<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="robots" content="noindex, nofollow"><meta http-equiv="refresh" content="3600">'
-            '<link rel="stylesheet" href="/dashboard.css?v=%d"><title>History - Reports mailbox</title></head><body>'
+            '<link rel="icon" type="image/svg+xml" href="/auth/favicon.svg?v=1"><link rel="stylesheet" href="/dashboard.css?v=%d"><title>History - Reports mailbox</title></head><body>'
             '<div class="container"><div class="header">%s<h1>History</h1>'
             '<p>Who sent mail as our domains, last 13 months &middot; updated %s</p></div>' % (
                 zlib.crc32(CSS.encode()), nav("history"), e(when(now))),
@@ -353,7 +353,7 @@ def certificates(q, conf, now):
     page = ['<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="robots" content="noindex, nofollow"><meta http-equiv="refresh" content="3600">'
-            '<link rel="stylesheet" href="/dashboard.css?v=%d"><title>Certificates - Reports mailbox</title></head><body>'
+            '<link rel="icon" type="image/svg+xml" href="/auth/favicon.svg?v=1"><link rel="stylesheet" href="/dashboard.css?v=%d"><title>Certificates - Reports mailbox</title></head><body>'
             '<div class="container"><div class="header">%s<h1>Certificates</h1>'
             '<p>Every certificate issued for our domains, as seen in the public certificate logs &middot; updated %s</p></div>' % (
                 zlib.crc32(CSS.encode()), nav("certs"), e(when(now))),
@@ -547,7 +547,7 @@ def main():
     page = ['<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="robots" content="noindex, nofollow"><meta http-equiv="refresh" content="900">'
-            '<link rel="stylesheet" href="/dashboard.css?v=%d"><title>Reports mailbox</title></head><body>'
+            '<link rel="icon" type="image/svg+xml" href="/auth/favicon.svg?v=1"><link rel="stylesheet" href="/dashboard.css?v=%d"><title>Reports mailbox</title></head><body>'
             '<div class="container"><div class="header">%s<h1>Reports mailbox</h1>'
             '<p>%s &middot; updated %s &middot; last mail %s</p></div>' % (
                 zlib.crc32(CSS.encode()), nav("now"), e(conf["domain"]), e(when(now)), e(when(last_msg))),
