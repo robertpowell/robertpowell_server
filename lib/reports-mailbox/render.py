@@ -47,6 +47,8 @@ td.wrap{white-space:normal;word-break:break-word;min-width:200px;max-width:340px
 .pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:12px;white-space:nowrap}
 .pill::before{font-weight:700;margin-right:5px}
 .pill.good{border-color:var(--good)}.pill.good::before{content:"\\2713";color:var(--good)}
+a.todo{display:inline-block;margin-top:4px;color:var(--bad);font-weight:600;text-decoration:underline}
+.section-title{scroll-margin-top:12px}
 .pill.warn{border-color:var(--warn)}.pill.warn::before{content:"!";color:var(--warn)}
 .pill.bad{border-color:var(--bad)}.pill.bad::before{content:"\\2715";color:var(--bad)}
 .pill.info::before{content:"\\2022";color:var(--muted)}
@@ -179,6 +181,7 @@ def did(counts):
 def nav(here):
     link = lambda key, href, label: '<a%s href="%s">%s</a>' % (' class="here"' if key == here else "", href, label)
     return ('<div class="nav">' + link("now", "/", "Last 30 days") + link("history", "/history.html", "History")
+            + link("certs", "/certificates.html", "Certificates")
             + '<a class="signout" href="/auth/logout">Sign out</a></div>')
 
 
@@ -299,6 +302,88 @@ def history(q, sorter, geo, conf, now):
     return "".join(page)
 
 
+CERT_PILLS = {"ok": "good", "problem": "bad", "pending": "warn", "old": "info"}
+CERT_WORDS = {"ok": "Ours", "problem": "NOT OURS", "pending": "Being checked", "old": "Old notice"}
+
+
+def certificates(q, conf, now):
+    """The Certificates page. -> (html, counts) where counts feeds the tile on the front page."""
+    verdicts = senders.load_json("/etc/reports-mailbox/cert-notes.json", {}).get("verdicts", {})
+    d30 = now - 30 * 86400
+    count = {"ok": 0, "problem": 0, "pending": 0, "old": 0}
+    rows, problems, zones = [], [], {}
+    for cid, zone, logged, issuer, nb, na, names, received in q(
+            "SELECT c.id, c.zone, c.log_date, c.issuer, c.not_before, c.not_after, c.names, m.received FROM cert_alerts c "
+            "JOIN messages m ON m.id=c.message_id WHERE m.received>? ORDER BY c.log_date DESC, c.id DESC", d30):
+        v = verdicts.get(str(cid), {"v": "pending", "how": "waiting for the check"})
+        count[v["v"]] = count.get(v["v"], 0) + 1
+        org = (issuer or "").split("O=")[-1].split(",")[0][:40]
+        row = (when(logged), zone or "?", ", ".join(json.loads(names))[:110], org, when(nb), day(na),
+               pill(CERT_PILLS.get(v["v"], "info"), CERT_WORDS.get(v["v"], v["v"])), v["how"][:160])
+        if v["v"] == "problem":
+            problems.append(row)
+        if len(rows) < 150:
+            rows.append(row)
+        z = zones.setdefault(zone or "?", {"n": 0, "bad": 0, "last": logged, "until": 0, "names": set()})
+        z["n"] += 1
+        z["bad"] += v["v"] == "problem"
+        z["until"] = max(z["until"], na or 0)
+        z["names"].update(json.loads(names))
+    total = sum(count.values())
+    for d in conf["own_domains"]:
+        zones.setdefault(d, None)
+    zone_rows = []
+    for name, z in sorted(zones.items(), key=lambda kv: (kv[1] is None, kv[0])):
+        if z is None:
+            zone_rows.append((name, 0, 0, "", "", pill("info", "No notice yet")))
+        else:
+            zone_rows.append((name, z["n"], len(z["names"]), when(z["last"]), day(z["until"]),
+                              pill("bad", "%d not ours" % z["bad"]) if z["bad"] else pill("good", "All ours")))
+    exp = [(x["name"], x["every_hours"]) for x in conf.get("expected", []) if x.get("kind") == "certs"]
+    last_notice = (q("SELECT max(received) FROM messages WHERE kind='certs' AND disposition='accepted'") or [(None,)])[0][0]
+    tiles = [
+        tile("Certificates, last 30 days", "{:,}".format(total), "across %d zones" % sum(1 for z in zones.values() if z)),
+        tile("Not ours", "%d" % count["problem"],
+             pill("bad", "Look at these now") if count["problem"] else pill("good", "Every certificate was ours")),
+        tile("Being checked", "%d" % count["pending"],
+             pill("warn", "Not confirmed yet") if count["pending"] else pill("good", "Nothing waiting")),
+        tile("Last notice received", e(when(last_notice)) if last_notice else "never",
+             "expected at least every %d hours" % exp[0][1] if exp else ""),
+    ]
+    page = ['<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<meta name="robots" content="noindex, nofollow"><meta http-equiv="refresh" content="3600">'
+            '<link rel="stylesheet" href="/dashboard.css?v=%d"><title>Certificates - Reports mailbox</title></head><body>'
+            '<div class="container"><div class="header">%s<h1>Certificates</h1>'
+            '<p>Every certificate issued for our domains, as seen in the public certificate logs &middot; updated %s</p></div>' % (
+                zlib.crc32(CSS.encode()), nav("certs"), e(when(now))),
+            '<div class="tiles">', "".join(tiles), "</div>",
+            '<div class="section-title">Certificates that are not ours</div>',
+            table(["Logged", "Zone", "Names", "Issued by", "Valid from", "Valid until", "Check", "Why"], problems,
+                  "None. Every certificate in the last 30 days was one of ours."),
+            '<p class="note">If one appears here, someone other than our three boxes obtained a certificate for one of our '
+            'domains. Check the names, then the zone\'s DNS records and the Cloudflare account\'s recent activity.</p>',
+            '<div class="section-title">Certificates issued, last 30 days</div>',
+            table(["Logged", "Zone", "Names", "Issued by", "Valid from", "Valid until", "Check", "How it was checked"], rows,
+                  "No certificate notices have arrived."),
+            '<p class="note">Most recent first, %d shown of %d.</p>' % (len(rows), total),
+            '<div class="section-title">By zone, last 30 days</div>',
+            table(["Zone", "Certificates#", "Names#", "Last logged", "Latest valid until", "Result"], zone_rows, ""),
+            '<div class="section-title">How this works</div>',
+            '<p class="note">Cloudflare watches the public certificate logs and sends a notice whenever a certificate is '
+            'issued for one of our zones. Each notice is checked as it arrives. A certificate is <strong>ours</strong> when '
+            'Let\'s Encrypt issued it and either this box holds it or one of its names is serving exactly that certificate. '
+            'Our certificates last six days, so every name renews about twice a week.</p>'
+            '<p class="note"><strong>You get a push alert when:</strong> a certificate comes from any issuer other than '
+            'Let\'s Encrypt (at once); a certificate cannot be matched to one of our boxes within three hours; or no notice '
+            'at all has arrived for three days, which would mean the notices have stopped reaching this box. '
+            'Ordinary renewals raise nothing. Whether a certificate is renewing on time is a separate check, run every '
+            'six hours on the ropo box.</p>',
+            '<footer>Times are UK time. A notice that was already more than two days old when it arrived is recorded but '
+            'not checked.</footer></div></body></html>']
+    return "".join(page), {"total": total, "bad": count["problem"], "pending": count["pending"]}
+
+
 def main():
     now = int(time.time())
     with open(CONF) as f:
@@ -341,11 +426,12 @@ def main():
            "ON r.id=p.report WHERE r.date_end>?", d7)[0]
     # ---- DMARC
     dmarc_dom = [(d, n, tot or 0, (tot or 0) - (bad or 0),
-                  pill("bad", "%d failed" % bad) if bad else pill("good", "none failed"), orgs)
-                 for d, n, tot, bad, orgs in q(
+                  pill("bad", "%d failed" % bad) if bad else pill("good", "none failed"), day(lastbad) if lastbad else "", orgs)
+                 for d, n, tot, bad, orgs, lastbad in q(
         "SELECT r.domain, count(DISTINCT r.id), sum(w.count), sum(CASE WHEN %s THEN w.count ELSE 0 END), "
-        "group_concat(DISTINCT r.org) FROM dmarc_reports r LEFT JOIN dmarc_rows w ON w.report=r.id "
-        "WHERE r.date_end>? GROUP BY r.domain ORDER BY r.domain" % FAIL, d30)]
+        "group_concat(DISTINCT r.org), max(CASE WHEN %s THEN r.date_begin END) FROM dmarc_reports r "
+        "LEFT JOIN dmarc_rows w ON w.report=r.id "
+        "WHERE r.date_end>? GROUP BY r.domain ORDER BY r.domain" % (FAIL, FAIL), d30)]
     dmarc_fail = q(
         "SELECT r.domain, w.source_ip, coalesce(w.header_from,''), sum(w.count), coalesce(w.dkim,'?'), coalesce(w.spf,'?'), "
         "coalesce(w.disposition,'?'), group_concat(DISTINCT r.org), max(r.date_end) FROM dmarc_rows w JOIN dmarc_reports r "
@@ -373,7 +459,7 @@ def main():
         sel = sorted(((k, g) for k, g in groups.items() if k[2] == kind), key=lambda x: (-x[1]["last"], -x[1]["n"]))
         return len(sel), sum(g["n"] for _, g in sel), [
             (k[0], k[1], k[3] if kind == "own" else (sorter.name(k[1]) or "no name"), geo.where(k[1]), g["n"], did(g["did"]),
-             ", ".join(sorted(g["orgs"]))[:60], day(g["first"]), day(g["last"])) for k, g in sel[:40]]
+             ", ".join(sorted(g["orgs"]))[:60], day(g["first"]), day(g["last"] - 1)) for k, g in sel[:40]]   # a day's report ends at the next midnight
     not_ours_n, not_ours_msgs, not_ours = rows_for("forger")
     own_n, own_msgs, own_failed = rows_for("own")
     relayed_n, relayed_msgs, relayed = rows_for("forwarded")
@@ -383,15 +469,31 @@ def main():
     drafts = [(day(x.get("created")), x.get("to", ""), x.get("subject", "")[:110], x.get("evidence_lines", 0),
                draft_names.get(x.get("status"), x.get("status", "")), "/root/abuse-drafts/" + x.get("folder", ""))
               for x in sorter.notes.get("drafts", [])[:20]]
+    certs_page, certs = certificates(q, conf, now)
+    cert_bad = certs["bad"]
     drafts_waiting = sum(1 for x in sorter.notes.get("drafts", []) if x.get("status") == "waiting")
 
-    attention = overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending
+    attention = overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending + cert_bad
     tiles = [
+        tile("Certificates, last 30 days", "{:,}".format(certs["total"]),
+             (pill("bad", "%d NOT OURS" % certs["bad"]) if certs["bad"] else
+              pill("warn", "%d being checked" % certs["pending"]) if certs["pending"] else
+              pill("good", "All ours") if certs["total"] else pill("info", "No notices yet"))
+             + ' <a href="/certificates.html">details</a>'),
         tile("Forging servers, last 30 days", "%d" % not_ours_n,
              (pill("bad", "%d message%s forging our domains" % (not_ours_msgs, "" if not_ours_msgs == 1 else "s")) if not_ours_n
               else pill("good", "Nobody forged our domains")) if auth is not None
              else pill("bad", "List of our servers is missing")),
-        tile("Needs attention", attention, pill("good", "Nothing outstanding") if not attention else pill("bad", "See the sections below")),
+        tile("Needs attention", attention, pill("good", "Nothing outstanding") if not attention else "<br>".join(
+            '<a class="todo" href="%s">%s</a>' % (href, e(label)) for n, href, label in (
+                (cert_bad, "/certificates.html", "%d certificate%s not ours" % (cert_bad, "" if cert_bad == 1 else "s")),
+                (not_ours_n, "#forging", "%d forging server%s" % (not_ours_n, "" if not_ours_n == 1 else "s")),
+                (retired_sending, "#own-failed", "Retired server is sending again"),
+                (drafts_waiting, "#abuse", "%d abuse report%s to approve" % (drafts_waiting, "" if drafts_waiting == 1 else "s")),
+                (overdue, "#expected", "%d expected arrival%s overdue" % (overdue, "" if overdue == 1 else "s")),
+                (tl[1], "#tls-failures", "%d failed TLS deliver%s" % (tl[1], "y" if tl[1] == 1 else "ies")),
+                (quar7, "#quarantined", "%d message%s in quarantine" % (quar7, "" if quar7 == 1 else "s")),
+            ) if n)),
         tile("Mail, last 24 hours", acc24 + drop24, "%d accepted, %d recorded and dropped" % (acc24, drop24)),
         tile("DMARC, last 7 days", "%d" % dm[0] if dm[0] else "0",
              ("messages reported; " + (pill("bad", "%d failed both checks" % dm[1]) if dm[1] else pill("good", "all passed")))
@@ -425,9 +527,11 @@ def main():
         "SELECT received, rcpt, kind, from_domain, sender_name, dkim, disposition, detail, subject FROM messages "
         "ORDER BY id DESC LIMIT %d" % LATEST)]
     total_msgs, day_msgs = q("SELECT count(*), sum(received>?) FROM messages", now - 86400)[0]
-    dropped = [(fd or "(none)", dk or "", dd or "", why, n, when(t)) for fd, dk, dd, why, n, t in q(
-        "SELECT from_domain, dkim, dkim_domains, disposition, count(*), max(received) FROM messages "
-        "WHERE received>? AND disposition LIKE 'dropped%' GROUP BY 1,2,3,4 ORDER BY 5 DESC LIMIT 30", d7)]
+    box_ips = ("178.62.75.145", "", "local", "127.0.0.1", "::1")
+    dropped = [(fd or "(none)", "this box" if cl in box_ips else cl, dk or "", why.replace("dropped: ", ""), (subj or "")[:60], n, when(t))
+               for fd, cl, dk, why, n, t, subj in q(
+        "SELECT from_domain, client, dkim, disposition, count(*), max(received), max(subject) FROM messages "
+        "WHERE received>? AND disposition LIKE 'dropped%' GROUP BY 1,2,3,4 ORDER BY 6 DESC LIMIT 30", d7)]
     quarantined = [(when(t), fd or "", sn or "", det or "", st or "") for t, fd, sn, det, st in q(
         "SELECT received, from_domain, sender_name, detail, stored FROM messages WHERE disposition LIKE 'quarantined%' "
         "ORDER BY id DESC LIMIT 30")]
@@ -443,30 +547,32 @@ def main():
             '<p>%s &middot; updated %s &middot; last mail %s</p></div>' % (
                 zlib.crc32(CSS.encode()), nav("now"), e(conf["domain"]), e(when(now)), e(when(last_msg))),
             '<div class="tiles">', "".join(tiles), "</div>",
-            '<div class="section-title">Expected arrivals</div>',
+            '<div class="section-title" id="expected">Expected arrivals</div>',
             table(["What", "How often", "Last arrived", "Status"], exp_rows, "No expected arrivals are defined yet."),
             '<div class="section-title">DMARC reports by domain, last 30 days</div>',
-            table(["Domain", "Reports#", "Messages#", "Passed#", "Result", "Reported by"], dmarc_dom,
+            table(["Domain", "Reports#", "Messages#", "Passed#", "Result", "Last failure", "Reported by"], dmarc_dom,
                   "No DMARC reports have been received yet. The first are due within a day of a domain's report address being pointed here."),
-            '<div class="section-title">Forging servers: sent as one of our domains, last 30 days</div>',
-            table(["Domain used", "Sending address", "Server name", "Network", "Messages#", "Receiver did", "Reported by", "First seen", "Last seen"],
+            '<div class="section-title" id="forging">Forging servers: sent as one of our domains, last 30 days</div>',
+            table(["Domain used", "Sending address", "Server name", "Network", "Messages#", "Receiver did", "Reported by", "First sent", "Last sent"],
                   not_ours, "No server forged any of our domains."),
             '<p class="note">Each address here sent mail claiming to be from the domain, is not one of its allowed servers, '
             'carried no valid signature from it, and is not a known forwarder, mail filter or past server of ours. '
             'A new one raises a push alert, and an abuse report is drafted once it passes the threshold. '
+            'Dates in these three tables are the days the mail was sent and handled by the receiver, not the day the '
+            'report reached us; receivers report by the day, so there is no time of day. '
             'Most recent first, %d shown of %d.</p>' % (len(not_ours), not_ours_n),
-            '<div class="section-title">Abuse reports</div>',
+            '<div class="section-title" id="abuse">Abuse reports</div>',
             table(["Drafted", "To", "Subject", "Evidence lines#", "Status", "Folder on the box"], drafts, "No abuse reports have been drafted."),
             '<p class="note">Drafts are written automatically and never sent automatically. Each folder holds the email, '
             'an evidence file and the original reports.</p>',
-            '<div class="section-title">Our own mail that failed the checks, last 30 days</div>',
-            table(["Domain", "Sending address", "What it is", "Network", "Messages#", "Receiver did", "Reported by", "First seen", "Last seen"],
+            '<div class="section-title" id="own-failed">Our own mail that failed the checks, last 30 days</div>',
+            table(["Domain", "Sending address", "What it is", "Network", "Messages#", "Receiver did", "Reported by", "First sent", "Last sent"],
                   own_failed, "None of our own mail failed the checks."),
             '<p class="note">Not forgery: mail of ours that went through a forwarding service unsigned, was re-sent by a '
             'recipient\'s mail filter that broke the signature, or came from a server we used to send from. '
             'Worth a look when it is delivered mail that matters. %d shown of %d.</p>' % (len(own_failed), own_n),
             '<div class="section-title">Genuine mail passed on by other servers, last 30 days</div>',
-            table(["Domain", "Forwarding address", "Server name", "Network", "Messages#", "Receiver did", "Reported by", "First seen", "Last seen"],
+            table(["Domain", "Forwarding address", "Server name", "Network", "Messages#", "Receiver did", "Reported by", "First sent", "Last sent"],
                   relayed, "No forwarded mail was reported."),
             '<p class="note">These servers are not ours either, but the mail still carried our valid signature, so it was '
             'our own mail being forwarded (a mailing list or someone\'s forwarding rule). Normal. %d shown of %d.</p>'
@@ -475,13 +581,16 @@ def main():
             table(["Domain", "Reports#", "Sessions OK#", "Result", "Reported by"], tls_dom, "No TLS reports have been received yet."),
             ]
     if tls_fail:
-        page += ['<div class="section-title">TLS failures, last 30 days</div>',
+        page += ['<div class="section-title" id="tls-failures">TLS failures, last 30 days</div>',
                  table(["Domain", "Failure", "Receiving server", "Sending address", "Sessions#", "Reported by"], tls_fail, "")]
-    page += ['<div class="section-title">Recorded and dropped, last 7 days</div>',
-             table(["From domain", "Signature", "Signed by", "Why", "Messages#", "Last"], dropped, "Nothing has been dropped."),
-             '<p class="note">Mail to an address that is not defined, or without a valid signature from the domain it claims '
-             'to be from. Only the headers and size are kept. Grouped by sender, busiest first, 30 groups at most.</p>',
-             '<div class="section-title">Quarantined</div>',
+    page += ['<div class="section-title">Mail sent to this mailbox and refused, last 7 days</div>',
+             table(["Claimed to be from", "Sent from", "Signature", "Why refused", "Subject", "Messages#", "Refused"], dropped,
+                   "Nothing has been refused."),
+             '<p class="note">This is mail that arrived at the reports mailbox itself and was not accepted: sent to an address '
+             'that does not exist, or from a sender that could not be proved. Only the headers are kept. It says nothing about '
+             'your own outgoing mail; failures of that are in the sections above, dated by when the mail was sent. '
+             'The date here is when this box refused the message, which is the moment it arrived.</p>',
+             '<div class="section-title" id="quarantined">Quarantined</div>',
              table(["When", "From domain", "Sender", "Why", "Kept as"], quarantined, "Nothing is in quarantine."),
              '<div class="section-title">Latest mail</div>',
              table(["When", "To", "From domain", "Sender", "Signature", "Outcome", "Detail"], recent, "No mail yet."),
@@ -492,7 +601,7 @@ def main():
              'automatically. Proposed fixes and abuse reports are not built yet.</footer></div></body></html>']
 
     os.makedirs(OUT, exist_ok=True)
-    for name, body in (("dashboard.css", CSS), ("index.html", "".join(page)), ("history.html", history_page), ("robots.txt", "User-agent: *\nDisallow: /\n")):
+    for name, body in (("dashboard.css", CSS), ("index.html", "".join(page)), ("history.html", history_page), ("certificates.html", certs_page), ("robots.txt", "User-agent: *\nDisallow: /\n")):
         tmp = os.path.join(OUT, "." + name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(body)

@@ -22,7 +22,7 @@ State: /var/lib/sender-watch/state.json. Output for the dashboard: /etc/reports-
 """
 import json, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
 sys.path.insert(0, "/usr/local/lib/reports-mailbox")
-import senders
+import senders, certcheck
 
 CONF = "/etc/reports-mailbox/config.json"
 DB = "/var/lib/reports-mailbox/reports.db"
@@ -65,14 +65,14 @@ def pushover(title, message):
         return False
 
 
-def write_notes(notes):
-    tmp = senders.NOTES + ".tmp"
+def write_notes(notes, path=senders.NOTES):
+    tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(notes, f, indent=1, sort_keys=True)
     st = os.stat(CONF)
     os.chown(tmp, st.st_uid, st.st_gid)
     os.chmod(tmp, 0o640)
-    os.replace(tmp, senders.NOTES)
+    os.replace(tmp, path)
 
 
 def rerender():
@@ -113,10 +113,12 @@ def main():
     db = sqlite3.connect("file:%s?mode=ro" % DB, uri=True, timeout=30)
     # Started after every parser run. Nothing new in the reports and nothing left over from last
     # time (a failed lookup or push) means there is nothing to do: refresh the drafts list and stop.
-    sig = list(db.execute("SELECT count(*), coalesce(max(id),0) FROM dmarc_rows").fetchone())
+    sig = list(db.execute("SELECT count(*), coalesce(max(id),0) FROM dmarc_rows").fetchone()) + list(
+        db.execute("SELECT count(*), coalesce(max(id),0) FROM cert_alerts").fetchone())
     before = json.dumps([notes.get("ptr"), notes.get("drafts")], sort_keys=True)
     prev = senders.load_json(STATE, {})
-    if prev.get("seen_rows") == sig and not prev.get("pending") and "--force" not in sys.argv[1:]:
+    last_full = prev.get("last_full", 0)
+    if prev.get("seen_rows") == sig and not prev.get("pending") and "--force" not in sys.argv[1:] and now - last_full < 6 * 3600:
         db.close()
         drafts = list_drafts()
         if drafts != notes.get("drafts"):
@@ -128,7 +130,47 @@ def main():
         "SELECT r.domain, w.source_ip, coalesce(w.count,0), coalesce(w.dkim,''), coalesce(w.disposition,'?'), r.org, "
         "r.date_begin, r.date_end FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report WHERE r.date_begin>?",
         (now - 400 * 86400,)).fetchall()
+    last_seen = {k: v or 0 for k, v in db.execute(
+        "SELECT kind, max(received) FROM messages WHERE disposition='accepted' GROUP BY kind")}
+    certs = db.execute("SELECT c.id, c.zone, c.log_date, c.issuer, c.not_before, c.not_after, c.names, m.received "
+                       "FROM cert_alerts c JOIN messages m ON m.id=c.message_id WHERE m.received>?", (now - 30 * 86400,)).fetchall()
     db.close()
+
+    # 0. certificate notices from Cloudflare: ours, or not?
+    cnotes = certcheck.load()
+    cert_changed, cert_pending, cert_todo = certcheck.check(certs, cnotes, now)
+    if cert_todo:
+        byid = {str(c[0]): c for c in certs}
+        lines = ["%s (%s): %s" % (byid[k][1] if k in byid else "?", ", ".join(json.loads(byid[k][6]))[:120] if k in byid else "",
+                                  cnotes["verdicts"][k]["how"]) for k in cert_todo[:5]]
+        title = "Reports: %d unexpected certificate%s for our domains" % (len(cert_todo), "" if len(cert_todo) == 1 else "s")
+        if not push or pushover(title, "\n".join(lines)):
+            cnotes["pushed"] += cert_todo
+            cert_changed = True
+        else:
+            cert_pending = True
+    if cert_changed:
+        write_notes(cnotes, certcheck.NOTES)
+        log("certificates: %d notice(s) on record, %d problem(s), %d not confirmed yet" % (
+            len(certs), sum(1 for x in cnotes["verdicts"].values() if x["v"] == "problem"),
+            sum(1 for x in cnotes["verdicts"].values() if x["v"] == "pending")))
+
+    # 0b. silence: an expected arrival that has stopped (certificate notices and the heartbeat only;
+    # DMARC reports for a quiet domain legitimately stop, so those show on the dashboard without a push)
+    silent = state_silent = senders.load_json(STATE, {}).get("silent", {})
+    for x in conf.get("expected", []):
+        if x.get("kind") not in ("certs", "alerts"):
+            continue
+        last = max(last_seen.get(x["kind"], 0), x.get("since", 0))
+        late = now - last > x["every_hours"] * 3600
+        if late and x["name"] not in silent:
+            if not push or pushover("Reports: nothing received - " + x["name"],
+                                    "Expected at least every %d hours; the last one was %d hours ago."
+                                    % (x["every_hours"], (now - last) // 3600)):
+                silent[x["name"]] = now
+                log("silence alert: %s" % x["name"])
+        elif not late:
+            silent.pop(x["name"], None)
 
     # 1. names
     want = []
@@ -202,7 +244,8 @@ def main():
             if kind == "forger":
                 state["drafted"][ip] = now
 
-    state["seen_rows"], state["pending"] = sig, pending
+    state["silent"], state["last_full"] = silent, now
+    state["seen_rows"], state["pending"] = sig, pending or cert_pending
     os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     with open(STATE + ".tmp", "w") as f:
         json.dump(state, f)
@@ -212,7 +255,7 @@ def main():
     notes = senders.load_json(senders.NOTES, notes)
     notes["drafts"] = list_drafts()
     write_notes(notes)
-    if json.dumps([notes.get("ptr"), notes.get("drafts")], sort_keys=True) != before:
+    if cert_changed or json.dumps([notes.get("ptr"), notes.get("drafts")], sort_keys=True) != before:
         rerender()                       # new names or drafts: rebuild the dashboard now, not in an hour
     waiting = sum(1 for d in notes["drafts"] if d["status"] == "waiting")
     log("ok: %d names looked up (%d still to do), %d forging servers on record, %d new, %d draft(s) waiting%s"

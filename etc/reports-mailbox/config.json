@@ -4,7 +4,8 @@
   "addresses": {
     "dmarc": "dmarc",
     "tlsrpt": "tlsrpt",
-    "alerts-eb7718f815": "alerts"
+    "alerts-eb7718f815": "alerts",
+    "certs-a907f9bc8c": "certs"
   },
   "trust_local": true,
   "own_domains": [
@@ -68,7 +69,8 @@
     "gmx.net": "GMX",
     "hostfactory.ch": "Hostfactory",
     "secureserver.net": "GoDaddy",
-    "web.de": "WEB.DE"
+    "web.de": "WEB.DE",
+    "cloudflare.com": "Cloudflare"
   },
   "expected": [
     {
@@ -162,6 +164,12 @@
       "domain": "fleetfootclinic.co.uk",
       "every_hours": 72,
       "since": 1797362611
+    },
+    {
+      "name": "Certificate notices from Cloudflare",
+      "kind": "certs",
+      "every_hours": 72,
+      "since": 1797413293
     }
   ],
   "forward": {

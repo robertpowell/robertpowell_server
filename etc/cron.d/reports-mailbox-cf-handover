@@ -1,0 +1,2 @@
+# One-off, removes itself: hand Cloudflare certificate notices over to the reports mailbox once they arrive direct (RP 16 Dec 2026).
+*/10 * * * * root /usr/local/lib/reports-mailbox/cf-handover.py >> /var/log/sender-watch.log 2>&1

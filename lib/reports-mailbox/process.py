@@ -8,7 +8,7 @@ system (see reports-mailbox-process.service). Every message is attacker-controll
   * mail to an address that is not defined, or from a sender that is not known and
     DKIM-authenticated, is recorded (headers and size only) and the body is deleted.
 """
-import email, email.policy, email.utils, gzip, hashlib, io, ipaddress, json, os, re, sqlite3, sys, time, zipfile, zlib
+import calendar, email, email.policy, email.utils, gzip, hashlib, html, io, ipaddress, json, os, re, sqlite3, sys, time, zipfile, zlib
 
 from defusedxml import ElementTree as DET
 
@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS tls_policies (
 CREATE TABLE IF NOT EXISTS tls_failures (
   id INTEGER PRIMARY KEY, policy INTEGER NOT NULL REFERENCES tls_policies(id) ON DELETE CASCADE,
   result_type TEXT, sending_ip TEXT, receiving_mx TEXT, receiving_ip TEXT, count INTEGER, detail TEXT);
+CREATE TABLE IF NOT EXISTS cert_alerts (
+  id INTEGER PRIMARY KEY, message_id INTEGER REFERENCES messages(id), zone TEXT, log_date INTEGER,
+  issuer TEXT, not_before INTEGER, not_after INTEGER, names TEXT,
+  UNIQUE(zone, not_before, not_after, names));
 CREATE TABLE IF NOT EXISTS expected (
   id INTEGER PRIMARY KEY, name TEXT UNIQUE, kind TEXT, sender TEXT, domain TEXT,
   every_hours INTEGER, last_seen INTEGER, note TEXT);
@@ -375,6 +379,83 @@ def keep(src, sub, name):
     return os.path.relpath(dst, BASE)
 
 
+# ---------- Cloudflare "new certificate activity" notices ------------------------------------
+
+CERT_TS = r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC"
+
+
+def text_parts(msg, limit=400000, depth=0):
+    """The readable text of every part of a message, one string per part. Attached emails are opened
+    too (a notice forwarded as an attachment), whether attached as an email or as a plain .eml file."""
+    n = 0
+    for part in msg.walk():
+        ct = part.get_content_type()
+        if ct in ("text/plain", "text/html"):
+            data = part.get_payload(decode=True) or b""
+            t = data[:limit].decode(part.get_content_charset() or "utf-8", "replace")
+            if ct == "text/html":
+                t = re.sub(r"\s+\n", "\n", html.unescape(re.sub(r"<[^>]{0,2000}>", "\n", t)))
+            yield ct, t
+        elif depth == 0 and str(part.get_filename() or "").lower().endswith(".eml") and not part.is_multipart():
+            data = part.get_payload(decode=True) or b""
+            if len(data) <= 2000000:
+                yield from text_parts(email.message_from_bytes(data, policy=email.policy.compat32), limit, 1)
+        n += 1
+        if n > 300:
+            return
+
+
+def utc_ts(v):
+    return calendar.timegm(time.strptime(v, "%Y-%m-%d %H:%M:%S"))
+
+
+def parse_cert_notice(msg):
+    """-> list of (zone, log_date, issuer, not_before, not_after, [names]); [] if there is none.
+    Works on the notice itself, on a copy forwarded by hand, and on notices attached to a message
+    (several at once is fine). The same certificate found twice is kept once."""
+    out, seen, plain_had = [], set(), False
+    for ct, body in text_parts(msg):
+        if ct == "text/html" and plain_had:
+            plain_had = False            # the HTML copy of the notice just read from its plain copy
+            continue
+        plain_had = False
+        if "Log date" not in body or "Issuer" not in body:
+            continue
+        plain_had = ct == "text/plain"
+        m = re.search(r"Zone:\s*\**\s*([A-Za-z0-9.-]{3,253})", body) or re.search(
+            r"certificate activity for\s+([A-Za-z0-9.-]{3,253})", body + " " + str(msg.get("Subject", "")))
+        zone = dom(m.group(1)) if m else None
+        for block in re.split(r"Log date:", body)[1:21]:
+            block = block[:6000]
+            when = re.match(r"\s*\**\s*" + CERT_TS, block)
+            issuer = re.search(r"Issuer:\s*\**\s*([^\n]{1,300})", block)
+            valid = re.search(r"Validity:\s*\**\s*" + CERT_TS + r"\s*-\s*" + CERT_TS, block)
+            names = re.search(r"DNS names:\s*\**\s*([^\n]{1,4000})", block)
+            if not (when and issuer and valid and names):
+                continue                 # the HTML copy of a notice can split a line; the plain copy has it
+            found = sorted({x.strip().lower() for x in names.group(1).split(",") if dom(x.strip().lstrip("*."))})[:100]
+            key = (zone, valid.group(1), valid.group(2), tuple(found))
+            if not found or key in seen:
+                continue
+            seen.add(key)
+            out.append((zone, utc_ts(when.group(1)), text(issuer.group(1).strip(), 200),
+                        utc_ts(valid.group(1)), utc_ts(valid.group(2)), found))
+            if len(out) >= 200:
+                return out
+    return out
+
+
+def store_certs(db, mid, certs):
+    new = 0
+    for zone, logged, issuer, nb, na, names in certs:
+        cur = db.execute("INSERT OR IGNORE INTO cert_alerts (message_id, zone, log_date, issuer, not_before, not_after, names) "
+                         "VALUES (?,?,?,?,?,?,?)", (mid, zone, logged, issuer, nb, na, json.dumps(names)))
+        new += cur.rowcount
+    z = certs[0][0] or "?"
+    return "certificate notice for %s: %d certificate%s%s" % (
+        z, len(certs), "" if len(certs) == 1 else "s", "" if new == len(certs) else " (%d already on record)" % (len(certs) - new))
+
+
 def handle(conf, db, name):
     eml, envf = os.path.join(SPOOL_NEW, name + ".eml"), os.path.join(SPOOL_NEW, name + ".json")
     with open(envf) as f:
@@ -442,6 +523,17 @@ def handle(conf, db, name):
                         kind = k
                         db.execute("UPDATE messages SET kind=? WHERE id=?", (kind, mid))
                     break
+            elif kind in ("certs", "alerts"):
+                # a certificate notice is recognised by what it says, so one forwarded by hand to
+                # the alerts address is filed the same way as one sent straight to the certs address
+                certs = parse_cert_notice(msg)
+                if certs:
+                    detail = store_certs(db, mid, certs)
+                    if kind != "certs":
+                        kind = "certs"
+                        db.execute("UPDATE messages SET kind=? WHERE id=?", (kind, mid))
+                else:
+                    detail = "stored, not a certificate notice" if kind == "certs" else "stored, no parser for this address yet"
             else:
                 detail = "stored, no parser for this address yet"
             stored = keep(eml, "store/" + kind, name + ".eml")
