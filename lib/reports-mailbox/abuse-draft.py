@@ -6,6 +6,7 @@ Usage (as root):
   abuse-draft.py --days 400      a longer window
   abuse-draft.py --ip 203.0.113.5 [--ip ...]   only these addresses
   abuse-draft.py --min 5         only providers with at least 5 messages (default 1)
+  abuse-draft.py --min-days 2    ... or with activity on at least 2 different days
 
 For each hosting provider it writes a folder under /root/abuse-drafts/ holding:
   report.txt     the email, ready to read: who to send to, subject, body
@@ -23,7 +24,9 @@ AUTH = "/etc/reports-mailbox/authorised.json"
 OUT = "/root/abuse-drafts"
 SENDER, REPLY_TO = "server@robertpowell.net", "mail@robertpowell.com"
 # mail-security relays and forwarders that pass on genuine mail: never the subject of an abuse report
-NOT_ABUSE = ("messagingengine.com", "cloud-sec-av.com")
+CONF = json.load(open("/etc/reports-mailbox/config.json"))
+NOT_ABUSE = tuple(r["suffix"] for r in CONF.get("relays", []))
+FORMER = {f["ip"] for f in CONF.get("former_servers", [])}     # our own past servers: never reported
 utc = lambda ts, f="%Y-%m-%d": datetime.fromtimestamp(ts, timezone.utc).strftime(f)
 
 
@@ -55,13 +58,15 @@ def rdns(ip):
 
 def main():
     a = sys.argv[1:]
-    days, minimum, only = 30, 1, set()
+    days, minimum, min_days, only = 30, 1, 0, set()
     while a:
         x = a.pop(0)
         if x == "--days":
             days = int(a.pop(0))
         elif x == "--min":
             minimum = int(a.pop(0))
+        elif x == "--min-days":
+            min_days = int(a.pop(0))
         elif x == "--ip":
             only.add(a.pop(0))
         else:
@@ -77,7 +82,7 @@ def main():
             "r.report_id, r.date_begin, r.date_end, coalesce(w.envelope_from,''), coalesce(w.header_from,''), m.stored "
             "FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report JOIN messages m ON m.id=r.message_id "
             "WHERE r.date_begin>=? ORDER BY r.date_begin", (since,)):
-        if r[3] == "pass" or ours(r[0], r[1]) or (only and r[1] not in only):
+        if r[3] == "pass" or ours(r[0], r[1]) or r[1] in FORMER or (only and r[1] not in only):
             continue
         rows.append(r)
     by_ip = {}
@@ -98,7 +103,8 @@ def main():
     for abuse, p in sorted(providers.items()):
         allrows = [r for v in p["ips"].values() for r in v["rows"]]
         total = sum(r[2] for r in allrows)
-        if total < minimum:
+        active_days = len({utc(r[8]) for r in allrows})
+        if total < minimum and not (min_days and active_days >= min_days):
             continue
         doms = sorted({r[0] for r in allrows})
         t0, t1 = min(r[8] for r in allrows), max(r[9] for r in allrows)

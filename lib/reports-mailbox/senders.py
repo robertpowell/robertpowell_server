@@ -1,0 +1,84 @@
+"""reports-mailbox: one place that decides what a sending server is.
+
+Used by the dashboard (sandboxed, no network), the abuse-report drafter and the hourly watcher,
+so all three always agree. Nothing here touches the network; server names come from the
+watcher's saved lookups (sender-notes.json).
+
+Every reported sending address falls into exactly one kind:
+  ours          on the domain's own list of allowed servers (its SPF record)
+  forwarded     not ours, but the mail still carried our valid signature: genuine mail passed on
+  former        a server we used to send from, during the time it was ours
+  former_late   that same server, sending after we retired it
+  forwarder     a known forwarding service passing on mail of ours that was not signed
+  filter        a recipient's own mail-security filter that re-sent our mail and broke the signature
+  forger        everything else: someone sending as our domain
+"""
+import ipaddress, json, time
+from datetime import datetime, timezone
+
+AUTH = "/etc/reports-mailbox/authorised.json"       # written daily by spf-snapshot.py
+NOTES = "/etc/reports-mailbox/sender-notes.json"    # written by sender-watch.py: server names, drafts
+OWN_FAILED = ("former", "former_late", "forwarder", "filter")
+
+
+def load_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def load_authorised():
+    doms = load_json(AUTH, {}).get("domains")
+    if doms is None:
+        return None
+    out = {}
+    for d, nets in doms.items():
+        out[d] = []
+        for n in nets:
+            try:
+                out[d].append(ipaddress.ip_network(n, strict=False))
+            except ValueError:
+                pass
+    return out
+
+
+def is_ours(auth, domain, ip):
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a.version == n.version and a in n for n in auth.get(domain, ()))
+
+
+class Sorter:
+    def __init__(self, conf):
+        self.auth = load_authorised()
+        self.notes = load_json(NOTES, {})
+        self.ptr = self.notes.get("ptr", {})
+        self.former = {}
+        for f in conf.get("former_servers", []):
+            until = int(datetime.strptime(f["until"], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) if f.get("until") else None
+            self.former[f["ip"]] = (f.get("label", "former server"), until)
+        self.relays = [(r["suffix"].lower(), r["kind"], r["label"]) for r in conf.get("relays", [])]
+
+    def name(self, ip):
+        return self.ptr.get(ip, "")
+
+    def kind(self, domain, ip, dkim_pass, when):
+        """-> (kind, label). label is a short description for the dashboard, '' if none."""
+        if self.auth is None or is_ours(self.auth, domain, ip):
+            return "ours", ""
+        if ip in self.former:
+            label, until = self.former[ip]
+            if until is None or when < until:
+                return "former", label
+            return "former_late", label + ", sending after it was retired"
+        if dkim_pass:
+            return "forwarded", ""
+        name = self.name(ip).lower()
+        for suffix, kind, label in self.relays:
+            if name == suffix or name.endswith("." + suffix):
+                return kind, label
+        return "forger", ""

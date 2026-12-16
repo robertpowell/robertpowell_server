@@ -1,0 +1,2 @@
+# Reports mailbox: name new sending servers, alert on a new forger, draft abuse reports (drafts only).
+7,37 * * * * root /usr/bin/timeout 1500 /usr/local/lib/reports-mailbox/sender-watch.py >> /var/log/sender-watch.log 2>&1

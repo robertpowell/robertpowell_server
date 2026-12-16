@@ -6,6 +6,8 @@ one stylesheet and no scripts; every value that came from a message is HTML-esca
 as text only. Apache serves it behind an address restriction and a login.
 """
 import html, ipaddress, json, os, sqlite3, sys, time, zlib
+sys.path.insert(0, "/usr/local/lib/reports-mailbox")     # -I leaves the script folder off the path
+import senders
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -190,7 +192,7 @@ def bar_chart(points):
     top_v = max([v for _, v in points] + [1])
     step = (W - 20) / len(points)
     bw = min(40, step * 0.62)
-    out = ['<svg viewBox="0 0 %d %d" role="img" aria-label="Messages from servers that are not ours, by month">' % (W, H),
+    out = ['<svg viewBox="0 0 %d %d" role="img" aria-label="Forged messages by month">' % (W, H),
            '<line x1="10" y1="%d" x2="%d" y2="%d"/>' % (base, W - 10, base)]
     for i, (label, v) in enumerate(points):
         cx = 10 + step * (i + 0.5)
@@ -205,7 +207,7 @@ def bar_chart(points):
     return Safe('<div class="card chart">' + "".join(out) + "</div>")
 
 
-def history(q, auth, geo, conf, now):
+def history(q, sorter, geo, conf, now):
     """The long view: who sent as our domains over the last 13 months. Fixed size, like the main page."""
     t = datetime.fromtimestamp(now, UK)
     y, m = t.year, t.month
@@ -215,7 +217,7 @@ def history(q, auth, geo, conf, now):
         y, m = (y, m - 1) if m > 1 else (y - 1, 12)
     months.reverse()
     since = int(datetime(months[0][0], months[0][1], 1, tzinfo=UK).timestamp())
-    blank = lambda: {"all": 0, "ours": 0, "fwd": 0, "bad": 0, "ips": set(), "did": {}, "first": None, "last": None, "doms": set()}
+    blank = lambda: {"all": 0, "ours": 0, "fwd": 0, "own": 0, "bad": 0, "ips": set(), "did": {}, "first": None, "last": None, "doms": set()}
     by_month = {k: blank() for k in months}
     by_dom, by_net, by_ip, by_country = {}, {}, {}, {}
     first_report = None
@@ -226,7 +228,8 @@ def history(q, auth, geo, conf, now):
         d = datetime.fromtimestamp(t0, UK)
         mo = by_month.get((d.year, d.month))
         do = by_dom.setdefault(dom_, blank())
-        kind = "ours" if (auth is None or is_ours(auth, dom_, ip)) else ("fwd" if dk == "pass" else "bad")
+        kind = sorter.kind(dom_, ip, dk == "pass", t0)[0]
+        kind = {"ours": "ours", "forwarded": "fwd", "forger": "bad"}.get(kind, "own")
         targets = [x for x in (mo, do) if x is not None]
         if kind == "bad":
             where = geo.where(ip)
@@ -243,9 +246,9 @@ def history(q, auth, geo, conf, now):
                 x["first"] = t0 if x["first"] is None else min(x["first"], t0)
                 x["last"] = t0 if x["last"] is None else max(x["last"], t0)
     label = lambda k: datetime(k[0], k[1], 1).strftime("%b %Y")
-    month_rows = [(label(k), v["all"], v["ours"], v["fwd"], v["bad"], len(v["ips"]), did(v["did"]) or "-")
+    month_rows = [(label(k), v["all"], v["ours"], v["fwd"], v["own"], v["bad"], len(v["ips"]), did(v["did"]) or "-")
                   for k, v in reversed(list(by_month.items()))]
-    dom_rows = [(d, v["all"], v["ours"], v["fwd"], v["bad"], len(v["ips"]), did(v["did"]) or "-", day(v["last"]) or "never")
+    dom_rows = [(d, v["all"], v["ours"], v["fwd"], v["own"], v["bad"], len(v["ips"]), did(v["did"]) or "-", day(v["last"]) or "never")
                 for d, v in sorted(by_dom.items(), key=lambda x: (-x[1]["bad"], -x[1]["all"]))]
     net_rows = [(k, len(v["ips"]), v["bad"], ", ".join(sorted(v["doms"]))[:70], did(v["did"]), day(v["first"]), day(v["last"]))
                 for k, v in sorted(by_net.items(), key=lambda x: -x[1]["bad"])[:30]]
@@ -258,9 +261,9 @@ def history(q, auth, geo, conf, now):
     rejected = sum(v["did"].get("reject", 0) for v in by_dom.values())
     tiles = [
         tile("Messages reported", "{:,}".format(total_all), "across %d domains since %s" % (len(by_dom), e(day(first_report) or "no reports yet"))),
-        tile("Not our servers", "{:,}".format(total_ips), "sent %s messages as our domains" % "{:,}".format(total_bad)),
+        tile("Forging servers", "{:,}".format(total_ips), "sent %s messages forging our domains" % "{:,}".format(total_bad)),
         tile("Rejected by receivers", "{:,}".format(rejected),
-             ("%d%% of the mail that was not ours" % round(100 * rejected / total_bad)) if total_bad else "nothing to reject"),
+             ("%d%% of the forged mail" % round(100 * rejected / total_bad)) if total_bad else "nothing to reject"),
         tile("Networks involved", "{:,}".format(len(by_net)), "hosting and broadband providers"),
     ]
     page = ['<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
@@ -271,24 +274,25 @@ def history(q, auth, geo, conf, now):
             '<p>Who sent mail as our domains, last 13 months &middot; updated %s</p></div>' % (
                 zlib.crc32(CSS.encode()), nav("history"), e(when(now))),
             '<div class="tiles">', "".join(tiles), "</div>",
-            '<div class="section-title">Messages from servers that are not ours, by month</div>',
+            '<div class="section-title">Forged messages by month</div>',
             bar_chart([(label(k), v["bad"]) for k, v in by_month.items()]),
             '<div class="section-title">Month by month</div>',
-            table(["Month", "Messages#", "Our servers#", "Forwarded genuine#", "Not ours#", "Servers#", "Receivers did"], month_rows, ""),
+            table(["Month", "Messages#", "Our servers#", "Forwarded genuine#", "Ours, failed checks#", "Forged#", "Forging servers#", "Receivers did with forged"], month_rows, ""),
             '<div class="section-title">By domain, last 13 months</div>',
-            table(["Domain", "Messages#", "Our servers#", "Forwarded genuine#", "Not ours#", "Servers#", "Receivers did", "Last not-ours"],
+            table(["Domain", "Messages#", "Our servers#", "Forwarded genuine#", "Ours, failed checks#", "Forged#", "Forging servers#", "Receivers did with forged", "Last forged"],
                   dom_rows, "No DMARC reports on record."),
-            '<div class="section-title">Networks the not-ours mail came from, top 30</div>',
+            '<div class="section-title">Networks the forged mail came from, top 30</div>',
             table(["Network", "Servers#", "Messages#", "Domains used", "Receivers did", "First seen", "Last seen"], net_rows,
                   "No server outside our own sent mail as one of our domains."),
             '<p class="note">A network is the hosting or broadband company the sending address belongs to. '
             'This is who an abuse report goes to. %d networks in all.</p>' % len(by_net),
-            '<div class="section-title">Busiest not-ours servers, top 30</div>',
+            '<div class="section-title">Busiest forging servers, top 30</div>',
             table(["Domain used", "Sending address", "Network", "Messages#", "Receivers did", "First seen", "Last seen"], ip_rows, "None."),
             '<div class="section-title">By country, top 15</div>',
             table(["Country", "Servers#", "Messages#"], country_rows, "None."),
             '<p class="note">How to read this page: a server counts as ours if it is on the domain\'s list of allowed servers '
-            '<em>as that list stands today</em>, so a host we used in the past and have since left shows as not ours. '
+            '<em>as that list stands today</em>. "Ours, failed checks" is our own mail from a past server, an unsigned '
+            'forward or a recipient\'s mail filter. "Forged" is everything else that used our domain. '
             '"Forwarded genuine" is our own signed mail passed on by someone else\'s server. Figures come from the DMARC reports '
             'receivers send us, so they cover only mail sent to receivers that report. Times are UK time.</p>',
             '</div></body></html>']
@@ -350,31 +354,42 @@ def main():
     dmarc_fail = [(a, b, c, n, "DKIM %s, SPF %s" % (dk, sp), disp, orgs, when(t)) for a, b, c, n, dk, sp, disp, orgs, t in dmarc_fail]
 
     # ---- who sent as our domains: every reported sending address, compared with what each domain allows
-    auth, geo = load_authorised(), Geo()
+    sorter, geo = senders.Sorter(conf), Geo()
+    auth = sorter.auth
     groups = {}
     for dom_, ip, n, dk, disp, org, t0, t1 in q(
             "SELECT r.domain, w.source_ip, w.count, coalesce(w.dkim,''), coalesce(w.disposition,'?'), r.org, "
             "r.date_begin, r.date_end FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report WHERE r.date_end>?", d30):
-        if auth is None or is_ours(auth, dom_, ip):
+        kind, what = sorter.kind(dom_, ip, dk == "pass", t0)
+        if kind == "ours":
             continue
-        g = groups.setdefault((dom_, ip, dk == "pass"), {"n": 0, "did": {}, "orgs": set(), "first": t0, "last": t1})
+        kind = "own" if kind in senders.OWN_FAILED else kind
+        g = groups.setdefault((dom_, ip, kind, what), {"n": 0, "did": {}, "orgs": set(), "first": t0, "last": t1})
         g["n"] += n or 0
         g["did"][disp] = g["did"].get(disp, 0) + (n or 0)
         g["orgs"].add(org or "?")
         g["first"], g["last"] = min(g["first"], t0), max(g["last"], t1)
-    def rows_for(signed):
-        sel = sorted(((k, g) for k, g in groups.items() if k[2] == signed), key=lambda x: (-x[1]["last"], -x[1]["n"]))
+    def rows_for(kind):
+        sel = sorted(((k, g) for k, g in groups.items() if k[2] == kind), key=lambda x: (-x[1]["last"], -x[1]["n"]))
         return len(sel), sum(g["n"] for _, g in sel), [
-            (k[0], k[1], geo.where(k[1]), g["n"], did(g["did"]), ", ".join(sorted(g["orgs"]))[:60],
-             when(g["first"]), when(g["last"])) for k, g in sel[:40]]
-    not_ours_n, not_ours_msgs, not_ours = rows_for(False)
-    relayed_n, relayed_msgs, relayed = rows_for(True)
+            (k[0], k[1], k[3] if kind == "own" else (sorter.name(k[1]) or "no name"), geo.where(k[1]), g["n"], did(g["did"]),
+             ", ".join(sorted(g["orgs"]))[:60], day(g["first"]), day(g["last"])) for k, g in sel[:40]]
+    not_ours_n, not_ours_msgs, not_ours = rows_for("forger")
+    own_n, own_msgs, own_failed = rows_for("own")
+    relayed_n, relayed_msgs, relayed = rows_for("forwarded")
+    retired_sending = sum(1 for k in groups if "after it was retired" in k[3])
+    draft_names = {"waiting": pill("bad", "Waiting for your approval"), "sent": pill("good", "Sent"), "sample": pill("info", "Sample only"),
+                   "no address": pill("info", "No abuse address found")}
+    drafts = [(day(x.get("created")), x.get("to", ""), x.get("subject", "")[:110], x.get("evidence_lines", 0),
+               draft_names.get(x.get("status"), x.get("status", "")), "/root/abuse-drafts/" + x.get("folder", ""))
+              for x in sorter.notes.get("drafts", [])[:20]]
+    drafts_waiting = sum(1 for x in sorter.notes.get("drafts", []) if x.get("status") == "waiting")
 
-    attention = overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0)
+    attention = overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending
     tiles = [
-        tile("Not our servers, last 30 days", "%d" % not_ours_n,
-             (pill("bad", "%d message%s sent as our domains" % (not_ours_msgs, "" if not_ours_msgs == 1 else "s")) if not_ours_n
-              else pill("good", "Nobody else sent as our domains")) if auth is not None
+        tile("Forging servers, last 30 days", "%d" % not_ours_n,
+             (pill("bad", "%d message%s forging our domains" % (not_ours_msgs, "" if not_ours_msgs == 1 else "s")) if not_ours_n
+              else pill("good", "Nobody forged our domains")) if auth is not None
              else pill("bad", "List of our servers is missing")),
         tile("Needs attention", attention, pill("good", "Nothing outstanding") if not attention else pill("bad", "See the sections below")),
         tile("Mail, last 24 hours", acc24 + drop24, "%d accepted, %d recorded and dropped" % (acc24, drop24)),
@@ -417,7 +432,7 @@ def main():
         "SELECT received, from_domain, sender_name, detail, stored FROM messages WHERE disposition LIKE 'quarantined%' "
         "ORDER BY id DESC LIMIT 30")]
     last_msg = q("SELECT max(received) FROM messages")[0][0]
-    history_page = history(q, auth, geo, conf, now)
+    history_page = history(q, sorter, geo, conf, now)
     db.close()
 
     page = ['<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
@@ -433,15 +448,25 @@ def main():
             '<div class="section-title">DMARC reports by domain, last 30 days</div>',
             table(["Domain", "Reports#", "Messages#", "Passed#", "Result", "Reported by"], dmarc_dom,
                   "No DMARC reports have been received yet. The first are due within a day of a domain's report address being pointed here."),
-            '<div class="section-title">Not our servers: sent as one of our domains, last 30 days</div>',
-            table(["Domain used", "Sending address", "Network", "Messages#", "Receiver did", "Reported by", "First seen", "Last seen"],
-                  not_ours, "No server outside our own sent mail as one of our domains."),
-            '<p class="note">Every address here sent mail claiming to be from the domain, is not on that domain\'s list of '
-            'allowed servers, and carried no valid signature from it. That is either someone forging the domain or genuine '
-            'unsigned mail passed on by a forwarding service; the network column says whose server it was. '
+            '<div class="section-title">Forging servers: sent as one of our domains, last 30 days</div>',
+            table(["Domain used", "Sending address", "Server name", "Network", "Messages#", "Receiver did", "Reported by", "First seen", "Last seen"],
+                  not_ours, "No server forged any of our domains."),
+            '<p class="note">Each address here sent mail claiming to be from the domain, is not one of its allowed servers, '
+            'carried no valid signature from it, and is not a known forwarder, mail filter or past server of ours. '
+            'A new one raises a push alert, and an abuse report is drafted once it passes the threshold. '
             'Most recent first, %d shown of %d.</p>' % (len(not_ours), not_ours_n),
+            '<div class="section-title">Abuse reports</div>',
+            table(["Drafted", "To", "Subject", "Evidence lines#", "Status", "Folder on the box"], drafts, "No abuse reports have been drafted."),
+            '<p class="note">Drafts are written automatically and never sent automatically. Each folder holds the email, '
+            'an evidence file and the original reports.</p>',
+            '<div class="section-title">Our own mail that failed the checks, last 30 days</div>',
+            table(["Domain", "Sending address", "What it is", "Network", "Messages#", "Receiver did", "Reported by", "First seen", "Last seen"],
+                  own_failed, "None of our own mail failed the checks."),
+            '<p class="note">Not forgery: mail of ours that went through a forwarding service unsigned, was re-sent by a '
+            'recipient\'s mail filter that broke the signature, or came from a server we used to send from. '
+            'Worth a look when it is delivered mail that matters. %d shown of %d.</p>' % (len(own_failed), own_n),
             '<div class="section-title">Genuine mail passed on by other servers, last 30 days</div>',
-            table(["Domain", "Forwarding address", "Network", "Messages#", "Receiver did", "Reported by", "First seen", "Last seen"],
+            table(["Domain", "Forwarding address", "Server name", "Network", "Messages#", "Receiver did", "Reported by", "First seen", "Last seen"],
                   relayed, "No forwarded mail was reported."),
             '<p class="note">These servers are not ours either, but the mail still carried our valid signature, so it was '
             'our own mail being forwarded (a mailing list or someone\'s forwarding rule). Normal. %d shown of %d.</p>'

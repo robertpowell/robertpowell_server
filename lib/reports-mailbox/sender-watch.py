@@ -1,0 +1,192 @@
+#!/usr/bin/python3 -I
+"""reports-mailbox watcher: names the servers that sent as our domains, alerts on a new forger,
+and drafts abuse reports for RP to approve. Run by cron as root; the only part with network access.
+
+  sender-watch.py              the real run
+  sender-watch.py --no-push    do everything except send the push alert
+
+What it does, in order:
+  1. Looks up the name (reverse DNS) of every not-ours address the dashboard has not seen named,
+     and saves it, so the sandboxed dashboard can tell forwarders and mail filters from forgers.
+  2. Sends ONE push the first time a new forging server is seen (reports from the last few days
+     only), and one if a retired server of ours is seen sending again.
+  3. Runs abuse-draft.py for forging servers active in the window, once per server. Drafts only:
+     nothing is ever sent from here.
+  4. Lists the drafts for the dashboard.
+Settings: "abuse", "relays", "former_servers" in /etc/reports-mailbox/config.json.
+State: /var/lib/sender-watch/state.json. Output for the dashboard: /etc/reports-mailbox/sender-notes.json.
+"""
+import json, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
+sys.path.insert(0, "/usr/local/lib/reports-mailbox")
+import senders
+
+CONF = "/etc/reports-mailbox/config.json"
+DB = "/var/lib/reports-mailbox/reports.db"
+STATE_DIR, STATE = "/var/lib/sender-watch", "/var/lib/sender-watch/state.json"
+DRAFTS = "/root/abuse-drafts"
+CREDS = "/etc/reboot-manager-pushover.env"
+LOOKUPS_PER_RUN = 400
+
+
+def log(msg):
+    print(time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime()), msg, flush=True)
+
+
+def rdns(ip):
+    try:
+        out = subprocess.run(["dig", "+short", "+time=3", "+tries=1", "-x", ip, "@1.1.1.1"],
+                             capture_output=True, text=True, timeout=15).stdout.strip().splitlines()
+        if any(l.startswith(";") for l in out):
+            return None                  # dig printed an error, not an answer: try again next run
+        out = [l for l in out if not l.rstrip(".").endswith(".arpa")] or out[-1:]   # skip delegation aliases
+        name = out[-1].rstrip(".")[:200] if out else ""
+        return "" if name.endswith(".arpa") else name
+    except Exception:
+        return None                      # lookup itself failed: try again next run
+
+
+def pushover(title, message):
+    try:
+        creds = dict(l.strip().split("=", 1) for l in open(CREDS) if "=" in l and not l.startswith("#"))
+        f = {"token": creds["PUSHOVER_TOKEN"].strip("'\""), "user": creds["PUSHOVER_USER"].strip("'\""),
+             "title": title[:250], "message": message[:1000], "url": "https://reports.robertpowell.co/",
+             "url_title": "Open the reports dashboard"}
+        with urllib.request.urlopen("https://api.pushover.net/1/messages.json",
+                                    data=urllib.parse.urlencode(f).encode(), timeout=20) as r:
+            ok = json.load(r).get("status") == 1
+        log("pushover %s: %s" % ("sent" if ok else "REJECTED", title))
+        return ok
+    except Exception as e:
+        log("pushover FAILED (%s): %s" % (type(e).__name__, title))
+        return False
+
+
+def write_notes(notes):
+    tmp = senders.NOTES + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(notes, f, indent=1, sort_keys=True)
+    st = os.stat(CONF)
+    os.chown(tmp, st.st_uid, st.st_gid)
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, senders.NOTES)
+
+
+def list_drafts():
+    out = []
+    if not os.path.isdir(DRAFTS):
+        return out
+    for name in sorted(os.listdir(DRAFTS), reverse=True)[:40]:
+        folder = os.path.join(DRAFTS, name)
+        try:
+            head = open(os.path.join(folder, "report.txt")).read(1500)
+            lines = sum(1 for _ in open(os.path.join(folder, "evidence.csv"))) - 1
+        except OSError:
+            continue
+        get = lambda k: (re.search(r"^%s:\s*(.+)$" % k, head, re.M) or [None, ""])[1].strip()
+        status = "sample" if name.startswith("SAMPLE") else ("sent" if os.path.exists(os.path.join(folder, "SENT")) else "waiting")
+        if get("To").startswith("NO-ABUSE"):
+            status = "no address"
+        out.append({"folder": name, "to": get("To"), "subject": get("Subject"), "evidence_lines": lines,
+                    "created": int(os.path.getmtime(os.path.join(folder, "report.txt"))), "status": status})
+    return out
+
+
+def main():
+    push = "--no-push" not in sys.argv[1:]
+    conf = json.load(open(CONF))
+    ab = conf.get("abuse", {})
+    now = int(time.time())
+    notes = senders.load_json(senders.NOTES, {})
+    ptr = notes.setdefault("ptr", {})
+    auth = senders.load_authorised()
+    if auth is None:
+        log("no list of our own servers yet (authorised.json); nothing done")
+        return 1
+    db = sqlite3.connect("file:%s?mode=ro" % DB, uri=True, timeout=30)
+    rows = db.execute(
+        "SELECT r.domain, w.source_ip, coalesce(w.count,0), coalesce(w.dkim,''), coalesce(w.disposition,'?'), r.org, "
+        "r.date_begin, r.date_end FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report WHERE r.date_begin>?",
+        (now - 400 * 86400,)).fetchall()
+    db.close()
+
+    # 1. names
+    want = []
+    for dom, ip, n, dk, disp, org, t0, t1 in sorted(rows, key=lambda r: -r[6]):
+        if ip not in ptr and ip not in want and not senders.is_ours(auth, dom, ip):
+            want.append(ip)
+    looked = 0
+    for ip in want[:LOOKUPS_PER_RUN]:
+        name = rdns(ip)
+        if name is not None:
+            ptr[ip] = name
+            looked += 1
+    notes["checked"] = now
+    write_notes(notes)
+
+    # 2. sort, then alert on anything new
+    sorter = senders.Sorter(conf)
+    seen = {}
+    for dom, ip, n, dk, disp, org, t0, t1 in rows:
+        kind, label = sorter.kind(dom, ip, dk == "pass", t0)
+        if kind not in ("forger", "former_late") or ip not in ptr and kind == "forger":
+            continue                      # an address not yet named is left for the next run
+        s = seen.setdefault((kind, ip), {"doms": set(), "n": 0, "first": t0, "last": t1, "did": {}, "label": label})
+        s["doms"].add(dom)
+        s["n"] += n
+        s["did"][disp] = s["did"].get(disp, 0) + n
+        s["first"], s["last"] = min(s["first"], t0), max(s["last"], t1)
+    first_run = not os.path.exists(STATE)
+    state = senders.load_json(STATE, {"alerted": {}, "drafted": {}})
+    recent = now - ab.get("alert_within_days", 7) * 86400
+    fresh = [(k, s) for k, s in seen.items() if s["last"] >= recent and "%s %s" % k not in state["alerted"]]
+    if fresh and not first_run:
+        did = {"reject": "rejected", "quarantine": "sent to spam", "none": "DELIVERED"}
+        lines = []
+        for (kind, ip), s in sorted(fresh, key=lambda x: -x[1]["n"])[:6]:
+            what = "RETIRED SERVER SENDING" if kind == "former_late" else (sorter.name(ip) or "no name")
+            lines.append("%s as %s: %d msg, %s (%s)" % (ip, ", ".join(sorted(s["doms"])), s["n"],
+                         ", ".join("%s %d" % (did.get(a, a), c) for a, c in s["did"].items()), what))
+        more = "" if len(fresh) <= 6 else "\n+ %d more on the dashboard" % (len(fresh) - 6)
+        title = "Reports: %d new server%s sending as our domains" % (len(fresh), "" if len(fresh) == 1 else "s")
+        if not push or pushover(title, "\n".join(lines) + more):
+            for k, _ in fresh:
+                state["alerted"]["%s %s" % k] = now
+    elif first_run:
+        for k, s in seen.items():
+            state["alerted"]["%s %s" % k] = now       # first run: learn what is already known, no alert
+
+    # 3. drafts for forgers active in the window (once per server)
+    window = now - ab.get("window_days", 14) * 86400
+    todo = sorted(ip for (kind, ip), s in seen.items() if kind == "forger" and s["last"] >= window and ip not in state["drafted"])
+    if todo and not first_run:
+        cmd = ["/usr/local/lib/reports-mailbox/abuse-draft.py", "--days", str(ab.get("window_days", 14)),
+               "--min", str(ab.get("min_messages", 5)), "--min-days", str(ab.get("min_days", 2))]
+        for ip in todo[:60]:
+            cmd += ["--ip", ip]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
+        log("drafting for %d server(s): %s" % (len(todo), (r.stdout.strip().splitlines() or ["no output"])[-1]))
+        for ip in todo[:60]:
+            state["drafted"][ip] = now
+    elif first_run:
+        for (kind, ip), s in seen.items():
+            if kind == "forger":
+                state["drafted"][ip] = now
+
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    with open(STATE + ".tmp", "w") as f:
+        json.dump(state, f)
+    os.replace(STATE + ".tmp", STATE)
+
+    # 4. drafts list for the dashboard
+    notes = senders.load_json(senders.NOTES, notes)
+    notes["drafts"] = list_drafts()
+    write_notes(notes)
+    waiting = sum(1 for d in notes["drafts"] if d["status"] == "waiting")
+    log("ok: %d names looked up (%d still to do), %d forging servers on record, %d new, %d draft(s) waiting%s"
+        % (looked, max(0, len(want) - LOOKUPS_PER_RUN), sum(1 for k in seen if k[0] == "forger"), len(fresh),
+           waiting, " (first run: learned the existing ones, no alert)" if first_run else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -168,5 +168,30 @@
     "domain": "in.reports.robertpowell.co",
     "local": "fwd-b38e0584361f"
   },
-  "accept_new_report_senders": true
+  "accept_new_report_senders": true,
+  "former_servers": [
+    {
+      "ip": "85.118.236.3",
+      "label": "old cPanel server (KDAWS)",
+      "until": "2026-11-25"
+    }
+  ],
+  "relays": [
+    {
+      "suffix": "messagingengine.com",
+      "kind": "forwarder",
+      "label": "Fastmail forwarding server"
+    },
+    {
+      "suffix": "cloud-sec-av.com",
+      "kind": "filter",
+      "label": "Check Point mail filter at the recipient"
+    }
+  ],
+  "abuse": {
+    "min_messages": 5,
+    "min_days": 2,
+    "window_days": 14,
+    "alert_within_days": 7
+  }
 }

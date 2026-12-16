@@ -50,7 +50,7 @@ etc/cron.d                        | /etc/cron.d                                 
 etc/logrotate.d                   | /etc/logrotate.d                               | root:root          | 755 | 644 | only:apache2,custom-reports,reboot-manager,estate-checks,peer-watch,peer-watch-servers
 etc                               | /etc                                           | root:root          | 755 | 644 | only:reboot-manager.json,f2b-notify.conf,commit-alert.json,peer-watch.json,opendkim.conf
 etc/estate-checks                 | /etc/estate-checks                             | root:root          | 755 | 640 |
-etc/reports-mailbox               | /etc/reports-mailbox                           | root:reportsmail   | 750 | 640 | authorised.json
+etc/reports-mailbox               | /etc/reports-mailbox                           | root:reportsmail   | 750 | 640 | authorised.json,sender-notes.json
 lib/reports-mailbox               | /usr/local/lib/reports-mailbox                 | root:root          | 755 | 755 | __pycache__/
 etc/restic                        | /etc/restic                                    | root:root          | 755 | 644 |
 etc/postfix                       | /etc/postfix                                   | root:root          | 755 | 644 | *.db,*.proto,dynamicmaps*,makedefs.out,post-install,postfix-files*,postfix-script,sasl/
