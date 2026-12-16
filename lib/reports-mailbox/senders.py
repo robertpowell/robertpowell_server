@@ -82,3 +82,11 @@ class Sorter:
             if name == suffix or name.endswith("." + suffix):
                 return kind, label
         return "forger", ""
+
+
+# Mail that reached the mailbox and is NOT one of the reports it exists for: sent to an address that
+# does not exist, from a sender that could not be proved, unreadable (quarantined), or accepted at a
+# real address but not something the box knows how to read. The box's own heartbeat and files RP
+# imported are not counted. Used by the dashboard and by the watcher's push alert, so they agree.
+UNEXPECTED = ("client != 'import' AND (disposition LIKE 'dropped%' OR disposition LIKE 'quarantined%' OR "
+              "(disposition = 'accepted' AND detail LIKE '%stored, no%' AND coalesce(subject,'') NOT LIKE '[HEARTBEAT]%'))")

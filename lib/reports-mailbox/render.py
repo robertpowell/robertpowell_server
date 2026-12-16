@@ -473,7 +473,9 @@ def main():
     cert_bad = certs["bad"]
     drafts_waiting = sum(1 for x in sorter.notes.get("drafts", []) if x.get("status") == "waiting")
 
-    attention = overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending + cert_bad
+    odd24 = q("SELECT count(*) FROM messages WHERE received>? AND disposition NOT LIKE 'quarantined%' AND " + senders.UNEXPECTED, d1)[0][0]
+    odd7 = q("SELECT count(*) FROM messages WHERE received>? AND " + senders.UNEXPECTED, d7)[0][0]
+    attention = overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending + cert_bad + odd24
     tiles = [
         tile("Certificates, last 30 days", "{:,}".format(certs["total"]),
              (pill("bad", "%d NOT OURS" % certs["bad"]) if certs["bad"] else
@@ -492,6 +494,7 @@ def main():
                 (drafts_waiting, "#abuse", "%d abuse report%s to approve" % (drafts_waiting, "" if drafts_waiting == 1 else "s")),
                 (overdue, "#expected", "%d expected arrival%s overdue" % (overdue, "" if overdue == 1 else "s")),
                 (tl[1], "#tls-failures", "%d failed TLS deliver%s" % (tl[1], "y" if tl[1] == 1 else "ies")),
+                (odd24, "#unexpected", "%d unexpected message%s today" % (odd24, "" if odd24 == 1 else "s")),
                 (quar7, "#quarantined", "%d message%s in quarantine" % (quar7, "" if quar7 == 1 else "s")),
             ) if n)),
         tile("Mail, last 24 hours", acc24 + drop24, "%d accepted, %d recorded and dropped" % (acc24, drop24)),
@@ -528,10 +531,12 @@ def main():
         "ORDER BY id DESC LIMIT %d" % LATEST)]
     total_msgs, day_msgs = q("SELECT count(*), sum(received>?) FROM messages", now - 86400)[0]
     box_ips = ("178.62.75.145", "", "local", "127.0.0.1", "::1")
-    dropped = [(fd or "(none)", "this box" if cl in box_ips else cl, dk or "", why.replace("dropped: ", ""), (subj or "")[:60], n, when(t))
-               for fd, cl, dk, why, n, t, subj in q(
-        "SELECT from_domain, client, dkim, disposition, count(*), max(received), max(subject) FROM messages "
-        "WHERE received>? AND disposition LIKE 'dropped%' GROUP BY 1,2,3,4 ORDER BY 6 DESC LIMIT 30", d7)]
+    dropped = [(when(t), (rc or "").split("@")[0][:26], fa or fd or "(none)", "this box" if cl in box_ips else cl, dk or "",
+                (why if why.startswith(("dropped", "quarantined")) else "accepted, but " + (det or "").split("; ")[-1].replace("stored, ", "")
+                 ).replace("dropped: ", "refused: "), (subj or "")[:60])
+               for t, rc, fa, fd, cl, dk, why, det, subj in q(
+        "SELECT received, rcpt, from_addr, from_domain, client, dkim, disposition, detail, subject FROM messages "
+        "WHERE received>? AND " + senders.UNEXPECTED + " ORDER BY id DESC LIMIT 40", d7)]
     quarantined = [(when(t), fd or "", sn or "", det or "", st or "") for t, fd, sn, det, st in q(
         "SELECT received, from_domain, sender_name, detail, stored FROM messages WHERE disposition LIKE 'quarantined%' "
         "ORDER BY id DESC LIMIT 30")]
@@ -583,13 +588,14 @@ def main():
     if tls_fail:
         page += ['<div class="section-title" id="tls-failures">TLS failures, last 30 days</div>',
                  table(["Domain", "Failure", "Receiving server", "Sending address", "Sessions#", "Reported by"], tls_fail, "")]
-    page += ['<div class="section-title">Mail sent to this mailbox and refused, last 7 days</div>',
-             table(["Claimed to be from", "Sent from", "Signature", "Why refused", "Subject", "Messages#", "Refused"], dropped,
-                   "Nothing has been refused."),
-             '<p class="note">This is mail that arrived at the reports mailbox itself and was not accepted: sent to an address '
-             'that does not exist, or from a sender that could not be proved. Only the headers are kept. It says nothing about '
-             'your own outgoing mail; failures of that are in the sections above, dated by when the mail was sent. '
-             'The date here is when this box refused the message, which is the moment it arrived.</p>',
+    page += ['<div class="section-title" id="unexpected">Unexpected mail, last 7 days</div>',
+             table(["Arrived", "Sent to", "Claimed to be from", "Sent from", "Signature", "What happened", "Subject"], dropped,
+                   "Nothing unexpected has arrived."),
+             '<p class="note">Everything that reached this mailbox and was not one of the reports it exists for: mail to an '
+             'address that does not exist, from a sender that could not be proved, unreadable, or accepted at a real address '
+             'but not a report. Each new one raises a push alert (one alert per batch, at most one an hour). Only the headers '
+             'of refused mail are kept. This says nothing about your own outgoing mail; failures of that are in the sections '
+             'above. %d shown of %d.</p>' % (len(dropped), odd7),
              '<div class="section-title" id="quarantined">Quarantined</div>',
              table(["When", "From domain", "Sender", "Why", "Kept as"], quarantined, "Nothing is in quarantine."),
              '<div class="section-title">Latest mail</div>',

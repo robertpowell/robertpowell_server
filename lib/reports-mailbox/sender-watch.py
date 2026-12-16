@@ -114,7 +114,8 @@ def main():
     # Started after every parser run. Nothing new in the reports and nothing left over from last
     # time (a failed lookup or push) means there is nothing to do: refresh the drafts list and stop.
     sig = list(db.execute("SELECT count(*), coalesce(max(id),0) FROM dmarc_rows").fetchone()) + list(
-        db.execute("SELECT count(*), coalesce(max(id),0) FROM cert_alerts").fetchone())
+        db.execute("SELECT count(*), coalesce(max(id),0) FROM cert_alerts").fetchone()) + list(
+        db.execute("SELECT count(*), coalesce(max(id),0) FROM messages WHERE " + senders.UNEXPECTED).fetchone())
     before = json.dumps([notes.get("ptr"), notes.get("drafts")], sort_keys=True)
     prev = senders.load_json(STATE, {})
     last_full = prev.get("last_full", 0)
@@ -132,6 +133,11 @@ def main():
         (now - 400 * 86400,)).fetchall()
     last_seen = {k: v or 0 for k, v in db.execute(
         "SELECT kind, max(received) FROM messages WHERE disposition='accepted' GROUP BY kind")}
+    seen_id = prev.get("unexpected_seen")
+    if seen_id is None:                  # first run with this check: start from now, no alert for old mail
+        seen_id = db.execute("SELECT coalesce(max(id),0) FROM messages").fetchone()[0]
+    odd = db.execute("SELECT id, from_addr, rcpt, disposition, detail, subject FROM messages WHERE id>? AND "
+                     + senders.UNEXPECTED + " ORDER BY id", (seen_id,)).fetchall()
     certs = db.execute("SELECT c.id, c.zone, c.log_date, c.issuer, c.not_before, c.not_after, c.names, m.received "
                        "FROM cert_alerts c JOIN messages m ON m.id=c.message_id WHERE m.received>?", (now - 30 * 86400,)).fetchall()
     db.close()
@@ -171,6 +177,25 @@ def main():
                 log("silence alert: %s" % x["name"])
         elif not late:
             silent.pop(x["name"], None)
+
+    # 0c. mail that is not one of the reports this mailbox exists for. One push for the batch, and at
+    # most one an hour, so a burst of junk cannot become a burst of alerts (the rest waits for the next run).
+    odd_pending = False
+    if odd:
+        if now - prev.get("unexpected_pushed", 0) < 3600:
+            odd_pending = True
+        else:
+            lines = ["%s -> %s: %s (%s)" % (f or "no sender", (r or "?").split("@")[0][:24],
+                                           (d if d.startswith(("dropped", "quarantined")) else (det or d)).replace("dropped: ", "")[:50],
+                                           (subj or "no subject")[:50]) for _, f, r, d, det, subj in odd[:5]]
+            more = "" if len(odd) <= 5 else "\n+ %d more on the dashboard" % (len(odd) - 5)
+            title = "Reports: %d unexpected message%s received" % (len(odd), "" if len(odd) == 1 else "s")
+            if not push or pushover(title, "\n".join(lines) + more):
+                seen_id = odd[-1][0]
+                prev["unexpected_pushed"] = now
+                log("unexpected mail: %d message(s) alerted" % len(odd))
+            else:
+                odd_pending = True
 
     # 1. names
     want = []
@@ -245,7 +270,8 @@ def main():
                 state["drafted"][ip] = now
 
     state["silent"], state["last_full"] = silent, now
-    state["seen_rows"], state["pending"] = sig, pending or cert_pending
+    state["unexpected_seen"], state["unexpected_pushed"] = seen_id, prev.get("unexpected_pushed", 0)
+    state["seen_rows"], state["pending"] = sig, pending or cert_pending or odd_pending
     os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     with open(STATE + ".tmp", "w") as f:
         json.dump(state, f)

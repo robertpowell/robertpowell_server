@@ -532,6 +532,11 @@ def handle(conf, db, name):
                     if kind != "certs":
                         kind = "certs"
                         db.execute("UPDATE messages SET kind=? WHERE id=?", (kind, mid))
+                elif sender == "Cloudflare" and re.match(r"\[Confirmation\] CT monitoring enabled for [A-Za-z0-9.-]+$", row["subject"] or ""):
+                    # Cloudflare's acknowledgement that a zone's notices now come to this address
+                    detail = "Cloudflare confirmed certificate monitoring for " + row["subject"].rsplit(" ", 1)[-1]
+                    kind = "certs"
+                    db.execute("UPDATE messages SET kind=? WHERE id=?", (kind, mid))
                 else:
                     detail = "stored, not a certificate notice" if kind == "certs" else "stored, no parser for this address yet"
             else:
