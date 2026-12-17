@@ -133,6 +133,8 @@ def main():
         (now - 400 * 86400,)).fetchall()
     last_seen = {k: v or 0 for k, v in db.execute(
         "SELECT kind, max(received) FROM messages WHERE disposition='accepted' GROUP BY kind")}
+    dmarc_last = {k: v or 0 for k, v in db.execute(
+        "SELECT r.domain, max(m.received) FROM dmarc_reports r JOIN messages m ON m.id=r.message_id GROUP BY r.domain")}
     seen_id = prev.get("unexpected_seen")
     if seen_id is None:                  # first run with this check: start from now, no alert for old mail
         seen_id = db.execute("SELECT coalesce(max(id),0) FROM messages").fetchone()[0]
@@ -161,22 +163,38 @@ def main():
             len(certs), sum(1 for x in cnotes["verdicts"].values() if x["v"] == "problem"),
             sum(1 for x in cnotes["verdicts"].values() if x["v"] == "pending")))
 
-    # 0b. silence: an expected arrival that has stopped (certificate notices and the heartbeat only;
-    # DMARC reports for a quiet domain legitimately stop, so those show on the dashboard without a push)
+    # 0b. silence: an expected arrival that has stopped. Since 2026-12-17 the reports mailbox is the
+    # ONLY address in every domain's DMARC and TLS-RPT record, so a domain's DMARC reports going quiet
+    # is pushed too (one push for all the domains that have just gone quiet, not one each).
     silent = state_silent = senders.load_json(STATE, {}).get("silent", {})
+    quiet = []
     for x in conf.get("expected", []):
-        if x.get("kind") not in ("certs", "alerts"):
+        if x.get("kind") == "dmarc":
+            last = dmarc_last.get(x["domain"], 0)
+        elif x.get("kind") in ("certs", "alerts"):
+            last = last_seen.get(x["kind"], 0)
+        else:
             continue
-        last = max(last_seen.get(x["kind"], 0), x.get("since", 0))
+        last = max(last, x.get("since", 0))
         late = now - last > x["every_hours"] * 3600
         if late and x["name"] not in silent:
-            if not push or pushover("Reports: nothing received - " + x["name"],
-                                    "Expected at least every %d hours; the last one was %d hours ago."
-                                    % (x["every_hours"], (now - last) // 3600)):
+            if x["kind"] == "dmarc":
+                quiet.append((x, last))
+            elif not push or pushover("Reports: nothing received - " + x["name"],
+                                      "Expected at least every %d hours; the last one was %d hours ago."
+                                      % (x["every_hours"], (now - last) // 3600)):
                 silent[x["name"]] = now
                 log("silence alert: %s" % x["name"])
         elif not late:
             silent.pop(x["name"], None)
+    if quiet:
+        title = "Reports: no DMARC report for %d domain%s" % (len(quiet), "" if len(quiet) == 1 else "s")
+        lines = ["%s: last one %d hours ago (expected every %d)" % (x["domain"], (now - last) // 3600, x["every_hours"])
+                 for x, last in quiet[:12]]
+        if not push or pushover(title, "\n".join(lines)):
+            for x, last in quiet:
+                silent[x["name"]] = now
+            log("silence alert: DMARC reports stopped for " + ", ".join(x["domain"] for x, last in quiet))
 
     # 0c. mail that is not one of the reports this mailbox exists for. One push for the batch, and at
     # most one an hour, so a burst of junk cannot become a burst of alerts (the rest waits for the next run).

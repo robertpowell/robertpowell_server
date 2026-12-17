@@ -475,6 +475,30 @@ def main():
 
     odd24 = q("SELECT count(*) FROM messages WHERE received>? AND disposition NOT LIKE 'quarantined%' AND " + senders.UNEXPECTED, d1)[0][0]
     odd7 = q("SELECT count(*) FROM messages WHERE received>? AND " + senders.UNEXPECTED, d7)[0][0]
+    # ---- when did a report last arrive, per domain (mail that reached the box; the import does not count)
+    direct = "m.client != 'import'"
+    last = {}
+    def slot(d):
+        return last.setdefault(d, {"dmarc": None, "by": "", "covers": None, "tls": None, "cert": None})
+    for d_, t, org in q("SELECT r.domain, m.received, r.org FROM dmarc_reports r JOIN messages m ON m.id=r.message_id "
+                        "WHERE %s ORDER BY m.received" % direct):
+        x = slot(d_)
+        x["dmarc"], x["by"] = t, org or ""
+    for d_, t in q("SELECT domain, max(date_end) FROM dmarc_reports GROUP BY domain"):
+        slot(d_)["covers"] = t
+    for d_, t in q("SELECT p.policy_domain, max(m.received) FROM tls_policies p JOIN tls_reports r ON r.id=p.report "
+                   "JOIN messages m ON m.id=r.message_id WHERE %s GROUP BY 1" % direct):
+        if d_:
+            slot(d_.lower())["tls"] = t
+    for d_, t in q("SELECT c.zone, max(m.received) FROM cert_alerts c JOIN messages m ON m.id=c.message_id GROUP BY 1"):
+        if d_:
+            slot(d_)["cert"] = t
+    for d_ in conf["own_domains"]:
+        slot(d_)
+    never = Safe('<span class="muted">never</span>')
+    last_rows = [(d_, when(x["dmarc"]) if x["dmarc"] else never, x["by"][:30], day(x["covers"] - 1) if x["covers"] else "",
+                  when(x["tls"]) if x["tls"] else never, when(x["cert"]) if x["cert"] else never)
+                 for d_, x in sorted(last.items()) if d_ in conf["own_domains"] or x["dmarc"] or x["tls"] or x["cert"]]
     attention = overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending + cert_bad + odd24
     tiles = [
         tile("Certificates, last 30 days", "{:,}".format(certs["total"]),
@@ -554,6 +578,13 @@ def main():
             '<div class="tiles">', "".join(tiles), "</div>",
             '<div class="section-title" id="expected">Expected arrivals</div>',
             table(["What", "How often", "Last arrived", "Status"], exp_rows, "No expected arrivals are defined yet."),
+            '<div class="section-title" id="last-report">Last report received, by domain</div>',
+            table(["Domain", "DMARC report arrived", "Sent by", "Mail covered up to", "TLS report arrived", "Certificate notice arrived"],
+                  last_rows, ""),
+            '<p class="note">When each kind of report last reached this box for each domain. "Arrived" counts mail sent to the '
+            'box, including anything you forwarded, but not the year of reports imported on 15 December; "Mail covered up to" '
+            'is the latest day any DMARC report on record covers, imports included. A domain that sends little mail may go '
+            'days without a DMARC report, and TLS reports only come from the few large receivers that send them.</p>',
             '<div class="section-title">DMARC reports by domain, last 30 days</div>',
             table(["Domain", "Reports#", "Messages#", "Passed#", "Result", "Last failure", "Reported by"], dmarc_dom,
                   "No DMARC reports have been received yet. The first are due within a day of a domain's report address being pointed here."),
