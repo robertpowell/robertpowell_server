@@ -23,14 +23,17 @@ ip=$1; shift
 C=${F2B_IGNORE_CACHE:-/var/lib/fail2ban/ignore-checked}
 TTL=${F2B_IGNORE_TTL:-2592000}        # 30 days, the longest ordinary ban
 MAX=${F2B_IGNORE_MAX:-20000}          # tidy the file when it passes this many lines
-now=$(date +%s)
 
-if [ -s "$C" ] && awk -v ip="$ip" -v min="$((now - TTL))" '$1 == ip && $2 >= min { f = 1; exit } END { exit !f }' "$C"; then
+# One process for the usual case (ROP-413): awk reads the clock itself. srand() seeds with the
+# time of day and the second call returns that seed, so no separate `date` is started.
+if [ -s "$C" ] && awk -v ip="$ip" -v ttl="$TTL" 'BEGIN { srand(); min = srand() - ttl }
+        $1 == ip && $2 >= min { f = 1; exit } END { exit !f }' "$C"; then
     exit 1
 fi
 
 "$@"; rc=$?
 if [ "$rc" -eq 1 ]; then
+    now=$(date +%s)
     printf '%s %s\n' "$ip" "$now" >> "$C"
     if [ "$(wc -l < "$C")" -gt "$MAX" ]; then
         # drop expired lines; one tidier at a time, and a line lost in the swap only means

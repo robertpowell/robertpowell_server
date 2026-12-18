@@ -9,7 +9,8 @@
 # How: fail2ban's ban/unban commands (action.d/nftables.local) call this script, which only
 # appends one line to a queue and returns at once. The first caller also leaves a short-lived
 # background worker that applies everything queued with ONE `nft -f`, and repeats until the
-# queue is empty. A burst of thousands of bans becomes a handful of nft calls.
+# queue is empty. A burst of thousands of bans becomes a handful of nft calls: the first
+# batch goes after 0.3 s, each further one 3 s after the last (ROP-413).
 #
 #   nft-queue.sh add    <family> <table> <set> <ip>    queue a ban
 #   nft-queue.sh delete <family> <table> <set> <ip>    queue an unban
@@ -27,7 +28,9 @@
 set -u
 DIR=${F2B_NFTQ_DIR:-/run/fail2ban}
 NFT=${F2B_NFTQ_NFT:-nft}
-GATHER=${F2B_NFTQ_GATHER:-0.3}      # seconds the worker waits for more lines before each batch
+GATHER=${F2B_NFTQ_GATHER:-0.3}      # seconds the worker waits for more lines before its first batch
+BURST=${F2B_NFTQ_BURST:-3}          # seconds it waits before each further batch while lines keep coming
+PAUSE=0                             # set to $BURST by the worker only; flush never waits
 Q=$DIR/nft-queue                    # lines waiting
 B=$DIR/nft-queue.batch              # lines being applied
 WLOCK=$DIR/nft-queue.wlock          # held for one append, or for taking the queue
@@ -63,6 +66,12 @@ apply_all() {
         fi
         apply_file "$B"
         rm -f "$B"
+        # ROP-413 (18 Dec 2026): during a burst (a restart restoring thousands of saved bans) the
+        # worker used to apply batch after batch without a break. Each nft call costs about a
+        # quarter of a second of CPU whatever its size, so on a one-CPU box it competed with
+        # fail2ban for the whole restore. A lone ban is still applied after $GATHER; only the
+        # batches that follow it wait.
+        [ "$PAUSE" = 0 ] || [ ! -s "$Q" ] || sleep "$PAUSE"
     done
 }
 
@@ -78,6 +87,7 @@ case "$cmd" in
         exec 9>>"$ALOCK" || exit 1
         flock -n 9 || exit 0            # a worker is running; it will take this line
         (
+            PAUSE=$BURST
             while :; do
                 sleep "$GATHER"
                 apply_all
