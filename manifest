@@ -64,3 +64,4 @@ etc/apt/sources.list.d            | /etc/apt/sources.list.d                     
 etc/modsecurity                   | /etc/modsecurity                               | root:root          | 755 | 644 | only:modsecurity.conf,crs/,crs/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf,crs/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf,crs/crs-setup.conf
 docs                              | /root/docs                                     | root:root          | 755 | 644 | only:contact-form-deploy-guide.html,daily-visitor-report-guide.md
 etc/letsencrypt/renewal-hooks/deploy| /etc/letsencrypt/renewal-hooks/deploy          | root:root          | 755 | 755 | only:reload-apache.sh,reload-postfix.sh
+etc/letsencrypt/renewal-hooks/post|   /etc/letsencrypt/renewal-hooks/post            | root:root          | 755 | 755 | only:reload-apache.sh
