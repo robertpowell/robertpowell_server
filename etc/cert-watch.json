@@ -1,4 +1,6 @@
 {
  "about": "cert-watch (ROP-371, 18 Dec 2026): hourly check that every certificate is renewed and served. push false = log only.",
+ "host": "robertpowell.net",
+ "pushover_env": "/etc/reboot-manager-pushover.env",
  "push": true
 }

@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-09T10:04:46Z",
+ "generated": "2026-12-18T13:58:47Z",
  "box": "net",
  "rules": [
   {
@@ -41,6 +41,13 @@
   {
    "id": "net-peer-watch",
    "log": "/var/log/peer-watch.log",
+   "ok": "Z ok: ",
+   "fail": "FAILED|Traceback",
+   "warn": "Z WARNING: "
+  },
+  {
+   "id": "net-cert-watch",
+   "log": "/var/log/cert-watch.log",
    "ok": "Z ok: ",
    "fail": "FAILED|Traceback",
    "warn": "Z WARNING: "

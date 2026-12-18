@@ -52,9 +52,9 @@ STATE = os.path.join(STATE_DIR, "state.json")
 LOG = "/var/log/cert-watch.log"
 LIVE = "/etc/letsencrypt/live"
 SITES = "/etc/apache2/sites-enabled"
-CREDS = "/etc/reboot-manager-pushover.env"
+CREDS = "/etc/reboot-manager-pushover.env"     # "pushover_env" in the config overrides (FFC)
 CERTBOT_UNIT = "snap.certbot.renew.service"
-HOST = "robertpowell.net"
+HOST = socket.gethostname()                   # "host" in the config overrides
 
 GRACE = timedelta(minutes=20)       # a renewal run takes up to ~12 min (random wait + DNS checks)
 OVERDUE = 0.30                      # fraction of the certificate's life left
@@ -84,6 +84,9 @@ def load_conf():
     except (OSError, ValueError):
         c = {}
     c.setdefault("push", False)
+    global HOST, CREDS
+    HOST = c.get("host") or HOST
+    CREDS = c.get("pushover_env") or CREDS
     return c
 
 
@@ -125,14 +128,15 @@ def disk_certs():
 
 
 def apache_names():
-    """{lineage name: a ServerName Apache serves it for} from the enabled 443 vhosts."""
+    """{lineage name: (ServerName, address to connect to)} from the enabled 443 vhosts. A vhost
+    bound to one address (FFC's policy host on its reserved IP) is asked on that address."""
     out = {}
     for f in sorted(glob.glob(SITES + "/*.conf")):
         try:
             text = open(f).read()
         except OSError:
             continue
-        for block in re.findall(r"<VirtualHost\s+[^>]*:443\s*>(.*?)</VirtualHost>", text, re.S | re.I):
+        for addrs, block in re.findall(r"<VirtualHost\s+([^>]*:443)\s*>(.*?)</VirtualHost>", text, re.S | re.I):
             block = re.sub(r"(?m)^\s*#.*$", "", block)
             cert = re.search(r"(?mi)^\s*SSLCertificateFile\s+(\S+)", block)
             sname = re.search(r"(?mi)^\s*ServerName\s+(\S+)", block)
@@ -140,15 +144,17 @@ def apache_names():
                 continue
             m = re.match(re.escape(LIVE) + r"/([^/]+)/", cert.group(1).strip('"'))
             if m:
-                out.setdefault(m.group(1), sname.group(1))
+                first = addrs.split()[0].rsplit(":", 1)[0].strip("[]")
+                ip = first if re.fullmatch(r"[0-9a-fA-F:.]+", first) and first not in ("0.0.0.0", "::") else "127.0.0.1"
+                out.setdefault(m.group(1), (sname.group(1), ip))
     return out
 
 
-def served_serial(server_name):
+def served_serial(server_name, ip="127.0.0.1"):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE      # we compare the certificate itself with the file on disk
-    with socket.create_connection(("127.0.0.1", 443), timeout=8) as s:
+    with socket.create_connection((ip, 443), timeout=8) as s:
         with ctx.wrap_socket(s, server_hostname=server_name) as t:
             der = t.getpeercert(binary_form=True)
     return format(x509.load_der_x509_certificate(der).serial_number, "x")
@@ -228,7 +234,7 @@ def check(state, t):
         if not sn:
             continue        # not an Apache certificate (the mail listener's has its own hook)
         try:
-            got = served_serial(sn)
+            got = served_serial(*sn)
             fails.pop(name, None)
             served += 1
             if got != c["serial"] and t - c["changed"] > GRACE:
