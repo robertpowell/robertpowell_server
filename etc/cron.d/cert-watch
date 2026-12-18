@@ -1,0 +1,4 @@
+# cert-watch (ROP-371, 18 Dec 2026): every hour, is every certificate renewed in time and
+# served by Apache, and did certbot's runs reload Apache once? Pushover on a new problem.
+# Times are UTC.
+17 * * * * root /usr/bin/timeout 300 /usr/local/sbin/cert-watch > /dev/null 2>> /var/log/cert-watch.log

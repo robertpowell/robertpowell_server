@@ -1,0 +1,335 @@
+#!/usr/bin/python3 -I
+"""cert-watch - did certbot's last runs leave every certificate renewed AND served? (ROP-371, ROP-395)
+
+RoPo, 18 Dec 2026: "make a watcher that will do the check and automatically inform me of any
+issues". Every certificate on this box is a 6-day Let's Encrypt certificate, so a batch renews
+every two or three days. This replaces looking by hand after each batch.
+
+Hourly (cron). It only reads: journal, certificate files, and TLS handshakes with this box's own
+Apache on 127.0.0.1 (no HTTP request, so no access-log line and no fail2ban jail is touched).
+
+WHAT COUNTS AS A PROBLEM
+  not-served   Apache is serving a different certificate from the one on disk, more than
+               GRACE minutes after the file changed (renewed, but Apache was not reloaded).
+  unreachable  the handshake with Apache failed on two runs in a row.
+  overdue      less than OVERDUE of a certificate's life is left (48 hours of a 6-day one):
+               certbot should have renewed it long before. ropo.uk's cert-renewal-check
+               grades the same thing from outside; this one still works if ropo.uk is down.
+  certbot      a certbot run ended in failure, or logged a failed renewal.
+  reloads      a certbot run renewed certificates and Apache reloaded more than once during
+               it, or the reload hook said it could not reload (ROP-395: one reload per run).
+  no-runs      certbot has not run for more than NO_RUN hours (its timer runs twice a day).
+
+WHAT IT SENDS
+  One priority Pushover per NEW problem, and one normal Pushover when everything is clear
+  again. Nothing while the same problems continue. The log line says "ok:" or "WARNING:" each
+  run, so the checks page can follow it.
+
+SWITCH (RoPo's rule: no sending code a cron can run without a switch): "push" in
+  /etc/cert-watch.json. false = log only. RoPo asked for it ON, 18 Dec 2026.
+
+USAGE
+  cert-watch            the real run (cron)
+  cert-watch --print    print what it finds; sends nothing, writes no state and no log line
+"""
+import glob
+import json
+import os
+import re
+import socket
+import ssl
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+from cryptography import x509
+
+CONF = os.environ.get("CERT_WATCH_CONF", "/etc/cert-watch.json")
+STATE_DIR = os.environ.get("CERT_WATCH_STATE_DIR", "/var/lib/cert-watch")
+STATE = os.path.join(STATE_DIR, "state.json")
+LOG = "/var/log/cert-watch.log"
+LIVE = "/etc/letsencrypt/live"
+SITES = "/etc/apache2/sites-enabled"
+CREDS = "/etc/reboot-manager-pushover.env"
+CERTBOT_UNIT = "snap.certbot.renew.service"
+HOST = "robertpowell.net"
+
+GRACE = timedelta(minutes=20)       # a renewal run takes up to ~12 min (random wait + DNS checks)
+OVERDUE = 0.30                      # fraction of the certificate's life left
+NO_RUN = timedelta(hours=30)
+LOOKBACK = timedelta(hours=26)      # how far back the first run reads certbot's runs
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def stamp(t=None):
+    return (t or now()).strftime("%Y-%m-%d %H:%M:%SZ")
+
+
+def log(msg, quiet=False):
+    line = f"{stamp()} {msg}"
+    print(line, flush=True)
+    if not quiet:
+        with open(LOG, "a") as f:
+            f.write(line + "\n")
+
+
+def load_conf():
+    try:
+        c = json.load(open(CONF))
+    except (OSError, ValueError):
+        c = {}
+    c.setdefault("push", False)
+    return c
+
+
+def pushover(title, message, priority, dry):
+    if dry:
+        print(f"--- PUSHOVER (not sent, priority {priority})\n{title}\n{message}\n---")
+        return True
+    try:
+        creds = dict(l.strip().split("=", 1) for l in open(CREDS) if "=" in l and not l.startswith("#"))
+        data = urllib.parse.urlencode({"token": creds["PUSHOVER_TOKEN"].strip("'\""),
+                                       "user": creds["PUSHOVER_USER"].strip("'\""),
+                                       "title": title, "message": message[:1024],
+                                       "priority": priority}).encode()
+        with urllib.request.urlopen("https://api.pushover.net/1/messages.json", data=data, timeout=20) as r:
+            ok = json.load(r).get("status") == 1
+        log(f"pushover {'sent' if ok else 'REJECTED'}: {title}")
+        return ok
+    except Exception as e:      # noqa - the reason goes in the log; the next run tries again
+        log(f"pushover FAILED ({type(e).__name__}): {title}")
+        return False
+
+
+# ---------- certificates on disk and the Apache names that use them
+
+def disk_certs():
+    """{lineage name: {serial, not_before, not_after, changed}} for every certificate certbot keeps."""
+    out = {}
+    for d in sorted(glob.glob(LIVE + "/*/")):
+        name = os.path.basename(d.rstrip("/"))
+        path = os.path.join(d, "cert.pem")
+        try:
+            c = x509.load_pem_x509_certificate(open(path, "rb").read())
+            out[name] = {"serial": format(c.serial_number, "x"),
+                         "not_before": c.not_valid_before_utc, "not_after": c.not_valid_after_utc,
+                         "changed": datetime.fromtimestamp(os.stat(path).st_mtime, timezone.utc)}
+        except Exception as e:      # noqa
+            out[name] = {"error": f"{type(e).__name__}: {e}"}
+    return out
+
+
+def apache_names():
+    """{lineage name: a ServerName Apache serves it for} from the enabled 443 vhosts."""
+    out = {}
+    for f in sorted(glob.glob(SITES + "/*.conf")):
+        try:
+            text = open(f).read()
+        except OSError:
+            continue
+        for block in re.findall(r"<VirtualHost\s+[^>]*:443\s*>(.*?)</VirtualHost>", text, re.S | re.I):
+            block = re.sub(r"(?m)^\s*#.*$", "", block)
+            cert = re.search(r"(?mi)^\s*SSLCertificateFile\s+(\S+)", block)
+            sname = re.search(r"(?mi)^\s*ServerName\s+(\S+)", block)
+            if not cert or not sname:
+                continue
+            m = re.match(re.escape(LIVE) + r"/([^/]+)/", cert.group(1).strip('"'))
+            if m:
+                out.setdefault(m.group(1), sname.group(1))
+    return out
+
+
+def served_serial(server_name):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE      # we compare the certificate itself with the file on disk
+    with socket.create_connection(("127.0.0.1", 443), timeout=8) as s:
+        with ctx.wrap_socket(s, server_hostname=server_name) as t:
+            der = t.getpeercert(binary_form=True)
+    return format(x509.load_der_x509_certificate(der).serial_number, "x")
+
+
+# ---------- certbot's runs, from the journal
+
+def journal(args):
+    p = subprocess.run(["journalctl", "--no-pager", "-o", "short-iso"] + args,
+                       capture_output=True, text=True, timeout=60)
+    return p.stdout.splitlines()
+
+
+def when(line):
+    try:
+        return datetime.fromisoformat(line.split(" ", 1)[0])
+    except ValueError:
+        return None
+
+
+def certbot_runs(since):
+    """Finished runs of certbot's timer since SINCE: [{start, end, failed, why}]."""
+    runs, cur = [], None
+    for l in journal(["-u", CERTBOT_UNIT, "--since", since.strftime("%Y-%m-%d %H:%M:%S UTC")]):
+        t = when(l)
+        if t is None:
+            continue
+        if "Starting " + CERTBOT_UNIT in l:
+            cur = {"start": t, "end": None, "failed": False, "why": ""}
+        elif cur is not None:
+            if re.search(r"Failed to renew|renewal failure|renewals failed|Failed with result|"
+                         r"Main process exited, code=exited, status=[1-9]|Hook .* reported error", l, re.I):
+                cur["failed"] = True
+                cur["why"] = cur["why"] or l.split(": ", 1)[-1][:160]
+            if "Finished " + CERTBOT_UNIT in l or "Failed to start " + CERTBOT_UNIT in l \
+                    or (CERTBOT_UNIT + ": Failed with result") in l:
+                cur["end"] = t
+                runs.append(cur)
+                cur = None
+    return runs
+
+
+def run_facts(run):
+    """What happened to Apache during one certbot run."""
+    a = (run["start"] - timedelta(seconds=5)).strftime("%Y-%m-%d %H:%M:%S UTC")
+    b = (run["end"] + timedelta(seconds=30)).strftime("%Y-%m-%d %H:%M:%S UTC")
+    hook = journal(["-t", "certbot-deploy", "--since", a, "--until", b])
+    renewed = sum(1 for l in hook if "Apache reload deferred" in l)
+    once = sum(1 for l in hook if "Apache reloaded once" in l or "worked on the second try" in l)
+    refused = sum(1 for l in hook if "did NOT reload" in l)
+    reloads = sum(1 for l in journal(["-u", "apache2", "--since", a, "--until", b])
+                  if "Reloaded apache2.service" in l)
+    return {"renewed": renewed, "hook_reloads": once, "refused": refused, "apache_reloads": reloads}
+
+
+# ---------- the run
+
+def check(state, t):
+    """-> (problems {key: text}, notes [text], new state)"""
+    problems, notes = {}, []
+    certs, names = disk_certs(), apache_names()
+    fails = dict(state.get("handshake_fails", {}))
+    served = 0
+    for name, c in certs.items():
+        if "error" in c:
+            problems[f"unreadable:{name}"] = f"{name}: the certificate file cannot be read ({c['error']})"
+            continue
+        life = c["not_after"] - c["not_before"]
+        left = c["not_after"] - t
+        if left <= timedelta(0):
+            problems[f"overdue:{name}"] = f"{name}: EXPIRED {stamp(c['not_after'])}"
+        elif left < life * OVERDUE:
+            hours = int(left.total_seconds() // 3600)
+            problems[f"overdue:{name}"] = (f"{name}: not renewed, {hours} hours left "
+                                           f"(expires {c['not_after']:%d %b %H:%M} UTC)")
+        sn = names.get(name)
+        if not sn:
+            continue        # not an Apache certificate (the mail listener's has its own hook)
+        try:
+            got = served_serial(sn)
+            fails.pop(name, None)
+            served += 1
+            if got != c["serial"] and t - c["changed"] > GRACE:
+                mins = int((t - c["changed"]).total_seconds() // 60)
+                problems[f"not-served:{name}"] = (f"{name}: renewed {mins} min ago but Apache still serves "
+                                                  f"the old certificate (no reload?)")
+        except Exception as e:      # noqa
+            fails[name] = fails.get(name, 0) + 1
+            if fails[name] >= 2:
+                problems[f"unreachable:{name}"] = f"{name}: no TLS answer from Apache ({type(e).__name__})"
+    for name in list(fails):
+        if name not in certs:
+            fails.pop(name)
+
+    last_end = datetime.fromisoformat(state["last_run_end"]) if state.get("last_run_end") else None
+    runs = certbot_runs((last_end or t) - (timedelta(seconds=0) if last_end else LOOKBACK) - timedelta(minutes=30))
+    newest = last_end
+    run_problems = dict(state.get("run_problems", {}))
+    for r in runs:
+        if last_end and r["end"] <= last_end:
+            continue
+        newest = r["end"] if newest is None or r["end"] > newest else newest
+        f = run_facts(r)
+        label = f"certbot run {r['start']:%d %b %H:%M} UTC"
+        bad = []
+        if r["failed"]:
+            bad.append(f"ended in failure ({r['why'] or 'see the journal'})")
+        if f["refused"]:
+            bad.append("the reload hook could NOT reload Apache")
+        if f["apache_reloads"] > 1:
+            bad.append(f"Apache reloaded {f['apache_reloads']} times during the run"
+                       + (f" for {f['renewed']} renewed certificates" if f["renewed"] else ""))
+        if f["renewed"] and not f["hook_reloads"] and not f["refused"]:
+            bad.append(f"{f['renewed']} certificates renewed but the one reload was not logged")
+        if bad:
+            run_problems[f"run:{r['start']:%Y%m%dT%H%M}"] = {"text": f"{label}: " + "; ".join(bad),
+                                                           "at": r["end"].isoformat()}
+        elif f["renewed"]:
+            notes.append(f"{label}: {f['renewed']} renewed, Apache reloaded once")
+    # a bad run stays a problem for a day (it cannot "clear" by itself), then drops out
+    for k in list(run_problems):
+        if t - datetime.fromisoformat(run_problems[k]["at"]) > timedelta(hours=24):
+            run_problems.pop(k)
+        else:
+            problems[k] = run_problems[k]["text"]
+    if newest is None or t - newest > NO_RUN:
+        problems["no-runs"] = ("certbot has not run since "
+                               + (f"{newest:%d %b %H:%M} UTC" if newest else "before this watcher started"))
+
+    new = {"handshake_fails": fails, "run_problems": run_problems,
+           "last_run_end": newest.isoformat() if newest else None,
+           "certs": len(certs), "served": served}
+    return problems, notes, new
+
+
+def main(argv):
+    dry = "--print" in argv
+    if [a for a in argv if a != "--print"]:
+        print(__doc__)
+        return 2
+    c = load_conf()
+    try:
+        state = json.load(open(STATE))
+    except (OSError, ValueError):
+        state = {}
+    t = now()
+    problems, notes, new = check(state, t)
+    old = state.get("problems", {})
+    fresh = {k: v for k, v in problems.items() if k not in old}
+    send = c["push"] and not dry
+    for n in notes:
+        log(n, quiet=dry)
+    summary = f"{new['certs']} certificates, {new['served']} checked on Apache"
+    if problems:
+        log(f"WARNING: {len(problems)} problem(s): " + " | ".join(problems.values()) + f" ({summary})", quiet=dry)
+    else:
+        log(f"ok: every certificate renewed in time and served ({summary})", quiet=dry)
+    sent = True
+    if fresh:
+        sent = pushover(f"{HOST}: certificate problem" + ("s" if len(fresh) > 1 else ""),
+                        "\n".join(fresh.values()) + "\nSeen by cert-watch on the box.", 1, not send)
+    elif old and not problems:
+        pushover(f"{HOST}: certificates all clear again",
+                 "Every certificate is renewed and being served. " + summary + ".", 0, not send)
+    if dry:
+        return 0
+    # a problem whose push did not go is not remembered, so the next run sends it again
+    new["problems"] = problems if (sent or not send) else {k: v for k, v in problems.items() if k in old}
+    new["checked"] = t.isoformat()
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    with open(STATE + ".tmp", "w") as f:
+        json.dump(new, f, indent=1)
+    os.replace(STATE + ".tmp", STATE)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except SystemExit:
+        raise
+    except Exception as e:      # noqa - one line the checks page and a reader can act on
+        log(f"cert-watch FAILED: {type(e).__name__}: {e}")
+        raise
