@@ -168,6 +168,7 @@
     {
       "name": "Certificate notices from Cloudflare",
       "kind": "certs",
+      "sender": "Cloudflare",
       "every_hours": 72,
       "since": 1797413293
     }
