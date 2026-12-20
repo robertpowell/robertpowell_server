@@ -44,6 +44,7 @@ tr:last-child td{border-bottom:0}
 td.num,th.num{text-align:right}
 td.wrap{white-space:normal;word-break:break-word;min-width:200px;max-width:340px}
 .muted{color:var(--muted)}
+.days-low{color:var(--bad);font-weight:700}
 .pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:12px;white-space:nowrap}
 .pill::before{font-weight:700;margin-right:5px}
 .pill.good{border-color:var(--good)}.pill.good::before{content:"\\2713";color:var(--good)}
@@ -302,6 +303,28 @@ def history(q, sorter, geo, conf, now):
     return "".join(page)
 
 
+def days_left(nb, na, now, current):
+    """'Days left' cell (ROP-417, RoPo 20 Dec 2026): red when under a quarter of the certificate's
+    validity period remains. Only the newest certificate for a set of names is the one in use; an
+    older one has been replaced, so its clock running down is not a problem and it stays grey."""
+    if not na:
+        return ""
+    left = na - now
+    if left <= 0:
+        return Safe('<span class="muted">expired</span>')
+    if left < 2 * 86400:
+        words = "%d h" % (left // 3600)
+    elif left < 10 * 86400:
+        words = "%.1f days" % (left / 86400)
+    else:
+        words = "%d days" % (left // 86400)
+    if not current:
+        return Safe('<span class="muted">%s, replaced</span>' % e(words))
+    if nb and left < (na - nb) / 4:
+        return Safe('<span class="days-low">%s</span>' % e(words))
+    return words
+
+
 CERT_PILLS = {"ok": "good", "problem": "bad", "pending": "warn", "old": "info"}
 CERT_WORDS = {"ok": "Ours", "problem": "NOT OURS", "pending": "Being checked", "old": "Old notice"}
 
@@ -312,13 +335,18 @@ def certificates(q, conf, now):
     d30 = now - 30 * 86400
     count = {"ok": 0, "problem": 0, "pending": 0, "old": 0}
     rows, problems, zones = [], [], {}
-    for cid, zone, logged, issuer, nb, na, names, received in q(
-            "SELECT c.id, c.zone, c.log_date, c.issuer, c.not_before, c.not_after, c.names, m.received FROM cert_alerts c "
-            "JOIN messages m ON m.id=c.message_id WHERE m.received>? ORDER BY c.log_date DESC, c.id DESC", d30):
+    certs = q("SELECT c.id, c.zone, c.log_date, c.issuer, c.not_before, c.not_after, c.names, m.received FROM cert_alerts c "
+              "JOIN messages m ON m.id=c.message_id WHERE m.received>? ORDER BY c.log_date DESC, c.id DESC", d30)
+    newest = {}                       # set of names -> not_before of the newest certificate for them
+    for c in certs:
+        key = tuple(sorted(json.loads(c[6])))
+        newest[key] = max(newest.get(key, 0), c[4] or 0)
+    for cid, zone, logged, issuer, nb, na, names, received in certs:
         v = verdicts.get(str(cid), {"v": "pending", "how": "waiting for the check"})
         count[v["v"]] = count.get(v["v"], 0) + 1
         org = (issuer or "").split("O=")[-1].split(",")[0][:40]
         row = (when(logged), zone or "?", ", ".join(json.loads(names))[:110], org, when(nb), day(na),
+               days_left(nb, na, now, (nb or 0) == newest[tuple(sorted(json.loads(names)))]),
                pill(CERT_PILLS.get(v["v"], "info"), CERT_WORDS.get(v["v"], v["v"])), v["how"][:160])
         if v["v"] == "problem":
             problems.append(row)
@@ -359,14 +387,16 @@ def certificates(q, conf, now):
                 zlib.crc32(CSS.encode()), nav("certs"), e(when(now))),
             '<div class="tiles">', "".join(tiles), "</div>",
             '<div class="section-title">Certificates that are not ours</div>',
-            table(["Logged", "Zone", "Names", "Issued by", "Valid from", "Valid until", "Check", "Why"], problems,
+            table(["Logged", "Zone", "Names", "Issued by", "Valid from", "Valid until", "Days left", "Check", "Why"], problems,
                   "None. Every certificate in the last 30 days was one of ours."),
             '<p class="note">If one appears here, someone other than our three boxes obtained a certificate for one of our '
             'domains. Check the names, then the zone\'s DNS records and the Cloudflare account\'s recent activity.</p>',
             '<div class="section-title">Certificates issued, last 30 days</div>',
-            table(["Logged", "Zone", "Names", "Issued by", "Valid from", "Valid until", "Check", "How it was checked"], rows,
+            table(["Logged", "Zone", "Names", "Issued by", "Valid from", "Valid until", "Days left", "Check", "How it was checked"], rows,
                   "No certificate notices have arrived."),
-            '<p class="note">Most recent first, %d shown of %d.</p>' % (len(rows), total),
+            '<p class="note">Most recent first, %d shown of %d. <strong>Days left</strong> turns red when less than a '
+            'quarter of the certificate\'s life remains. Only the newest certificate for each set of names is the one in '
+            'use; older ones show as replaced or expired.</p>' % (len(rows), total),
             '<div class="section-title">By zone, last 30 days</div>',
             table(["Zone", "Certificates#", "Names#", "Last logged", "Latest valid until", "Result"], zone_rows, ""),
             '<div class="section-title">How this works</div>',
