@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Estate audit: every Cloudflare zone, checked from the outside (25 Nov 2026, RP).
 
-For each zone the Cloudflare token can see (both boxes' domains), this checks nameservers, DNSSEC, CAA,
+For each zone in RoPo's own Cloudflare account (both boxes' domains), this checks nameservers, DNSSEC, CAA,
 every web hostname (HTTP->HTTPS redirect, certificate, HSTS), and the mail records (MX, SPF, DMARC,
 DKIM, MTA-STS, TLS-RPT, no-mail records on named hosts, TXT quoting).
 
@@ -35,6 +35,12 @@ CERT_SHORT_MIN_DAYS = 2      # ...and is renewed with about 3 days left; under 2
 
 # Zones left out entirely (RP, 25 Nov 2026: Verity's domain is not ours to tidy yet).
 SKIP_ZONES = {"veritypowell.com"}
+
+# Only zones in RoPo's own Cloudflare account are ours (ROP-426, 22 Dec 2026). The token also sees accounts
+# RoPo has been given access to; their zones are someone else's to run, so they are named in the report but
+# not checked. If no zone matches, the audit reports that as a problem rather than "all clear, 0 domains".
+OWN_ACCOUNT_ID = "d47dbeec3129d3457abf54efb99eb1c3"
+OTHER_ACCOUNT_ZONES = set()   # filled by audit()
 
 # Where things are allowed to point / send from.
 BOXES = {"178.62.75.145": "rp.net box", "2a03:b0c0:1:e0:0:1:b4e7:8001": "rp.net box",
@@ -73,7 +79,7 @@ def smtp_cert_days(host):
         t = ssl.create_default_context().wrap_socket(s, server_hostname=host)
         exp = datetime.datetime.strptime(t.getpeercert()["notAfter"], "%b %d %H:%M:%S %Y %Z")
         t.close()
-        return (exp - datetime.datetime.utcnow()).days
+        return (exp - datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)).days
     finally:
         s.close()
 
@@ -180,7 +186,16 @@ def web(host):
 def audit():
     """-> (rows, zones). rows = [(zone, area, ok, message)]."""
     rows, names = [], []
-    zones = sorted(cf("zones?per_page=50")["result"], key=lambda z: z["name"])
+    listing = cf("zones?per_page=50")
+    zones = sorted(listing["result"], key=lambda z: z["name"])
+    total = (listing.get("result_info") or {}).get("total_count", len(zones))
+    if total > len(zones):
+        rows.append(("Cloudflare", "Zone", False, f"only {len(zones)} of {total} zones listed (one page of 50): add paging"))
+    OTHER_ACCOUNT_ZONES.clear()
+    OTHER_ACCOUNT_ZONES.update(z["name"] for z in zones if (z.get("account") or {}).get("id") != OWN_ACCOUNT_ID)
+    zones = [z for z in zones if (z.get("account") or {}).get("id") == OWN_ACCOUNT_ID]
+    if not zones:
+        rows.append(("Cloudflare", "Zone", False, f"no zones in our own account ({OWN_ACCOUNT_ID[:8]}...): check OWN_ACCOUNT_ID"))
     for z in zones:
         n = z["name"]
         if n in SKIP_ZONES:
@@ -508,6 +523,9 @@ def render(rows, zones, weekly):
             out.append("</table>")
         if SKIP_ZONES:
             out.append(f'<p style="font-size:12px;color:#64748b">Not checked: {e(", ".join(sorted(SKIP_ZONES)))}.</p>')
+        if OTHER_ACCOUNT_ZONES:
+            out.append(f'<p style="font-size:12px;color:#64748b">Not checked, in another Cloudflare account: {e(", ".join(sorted(OTHER_ACCOUNT_ZONES)))}.</p>')
+            text.append(f"not checked, in another Cloudflare account: {', '.join(sorted(OTHER_ACCOUNT_ZONES))}")
     out.append('<p style="font-size:12px;color:#64748b">Daily at 07:15; an email is sent only when a check fails, plus this full report every Monday. '
                '/usr/local/bin/estate-audit.py on the robertpowell.net box.</p></div>')
     return subject, "\n".join(out), "\n".join(text), fails
