@@ -217,7 +217,7 @@ def main():
 
     # 1. names
     want = []
-    for dom, ip, n, dk, disp, org, t0, t1 in sorted(rows, key=lambda r: -r[6]):
+    for dom, ip, n, dk, disp, org, t0, t1, _sp in sorted(rows, key=lambda r: -r[6]):
         if ip not in ptr and ip not in want and not senders.is_ours(auth, dom, ip):
             want.append(ip)
     looked = 0
