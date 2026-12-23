@@ -53,6 +53,13 @@ def is_ours(auth, domain, ip):
     return any(a.version == n.version and a in n for n in auth.get(domain, ()))
 
 
+def half_failed(dkim, spf):
+    """For mail from one of our own servers: which check failed, '' if both passed.
+    Such mail still passes DMARC on the other check and is delivered, so nothing else flags it."""
+    bad = [name for name, res in (("signature", dkim), ("SPF", spf)) if res != "pass"]
+    return " and ".join(bad)
+
+
 class Sorter:
     def __init__(self, conf):
         self.auth = load_authorised()

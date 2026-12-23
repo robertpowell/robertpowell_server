@@ -473,11 +473,20 @@ def main():
     sorter, geo = senders.Sorter(conf), Geo()
     auth = sorter.auth
     groups = {}
-    for dom_, ip, n, dk, disp, org, t0, t1 in q(
+    half = {}        # our own servers' mail that passed on one check only: delivered, so easy to miss (ROP-427)
+    for dom_, ip, n, dk, disp, org, t0, t1, sp in q(
             "SELECT r.domain, w.source_ip, w.count, coalesce(w.dkim,''), coalesce(w.disposition,'?'), r.org, "
-            "r.date_begin, r.date_end FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report WHERE r.date_end>?", d30):
+            "r.date_begin, r.date_end, coalesce(w.spf,'') FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report "
+            "WHERE r.date_end>?", d30):
         kind, what = sorter.kind(dom_, ip, dk == "pass", t0)
         if kind == "ours":
+            failed = senders.half_failed(dk, sp)
+            if failed and auth is not None:
+                h = half.setdefault((dom_, ip, failed), {"n": 0, "days": set(), "orgs": set(), "first": t0, "last": t1})
+                h["n"] += n or 0
+                h["days"].add(t0 // 86400)
+                h["orgs"].add(org or "?")
+                h["first"], h["last"] = min(h["first"], t0), max(h["last"], t1)
             continue
         kind = "own" if kind in senders.OWN_FAILED else kind
         g = groups.setdefault((dom_, ip, kind, what), {"n": 0, "did": {}, "orgs": set(), "first": t0, "last": t1})
@@ -491,6 +500,10 @@ def main():
             (k[0], k[1], k[3] if kind == "own" else (sorter.name(k[1]) or "no name"), geo.where(k[1]), g["n"], did(g["did"]),
              ", ".join(sorted(g["orgs"]))[:60], day(g["first"]), day(g["last"] - 1)) for k, g in sel[:40]]   # a day's report ends at the next midnight
     not_ours_n, not_ours_msgs, not_ours = rows_for("forger")
+    half_sel = sorted(half.items(), key=lambda x: (-x[1]["last"], -x[1]["n"]))
+    half_rows = [(k[0], k[1], sorter.name(k[1]) or "no name", pill("bad", k[2] + " failed"), h["n"], len(h["days"]),
+                  ", ".join(sorted(h["orgs"]))[:60], day(h["first"]), day(h["last"] - 1)) for k, h in half_sel[:40]]
+    half_recent = sum(1 for _, h in half_sel if h["last"] > d7)      # still happening: counts toward Needs attention
     own_n, own_msgs, own_failed = rows_for("own")
     relayed_n, relayed_msgs, relayed = rows_for("forwarded")
     retired_sending = sum(1 for k in groups if "after it was retired" in k[3])
@@ -529,7 +542,7 @@ def main():
     last_rows = [(d_, when(x["dmarc"]) if x["dmarc"] else never, x["by"][:30], day(x["covers"] - 1) if x["covers"] else "",
                   when(x["tls"]) if x["tls"] else never, when(x["cert"]) if x["cert"] else never)
                  for d_, x in sorted(last.items()) if d_ in conf["own_domains"] or x["dmarc"] or x["tls"] or x["cert"]]
-    attention = overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending + cert_bad + odd24
+    attention = half_recent + overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending + cert_bad + odd24
     tiles = [
         tile("Certificates, last 30 days", "{:,}".format(certs["total"]),
              (pill("bad", "%d NOT OURS" % certs["bad"]) if certs["bad"] else
@@ -545,6 +558,8 @@ def main():
                 (cert_bad, "/certificates.html", "%d certificate%s not ours" % (cert_bad, "" if cert_bad == 1 else "s")),
                 (not_ours_n, "#forging", "%d forging server%s" % (not_ours_n, "" if not_ours_n == 1 else "s")),
                 (retired_sending, "#own-failed", "Retired server is sending again"),
+                (half_recent, "#half", "%d of our servers failing one check" % half_recent if half_recent != 1
+                 else "1 of our servers failing one check"),
                 (drafts_waiting, "#abuse", "%d abuse report%s to approve" % (drafts_waiting, "" if drafts_waiting == 1 else "s")),
                 (overdue, "#expected", "%d expected arrival%s overdue" % (overdue, "" if overdue == 1 else "s")),
                 (tl[1], "#tls-failures", "%d failed TLS deliver%s" % (tl[1], "y" if tl[1] == 1 else "ies")),
@@ -631,6 +646,14 @@ def main():
             table(["Drafted", "To", "Subject", "Evidence lines#", "Status", "Folder on the box"], drafts, "No abuse reports have been drafted."),
             '<p class="note">Drafts are written automatically and never sent automatically. Each folder holds the email, '
             'an evidence file and the original reports.</p>',
+            '<div class="section-title" id="half">Our own servers: mail that passed on one check only, last 30 days</div>',
+            table(["Domain", "Our server", "Server name", "What failed", "Messages#", "Days#", "Reported by", "First sent", "Last sent"],
+                  half_rows, "Every message from our own servers passed both the signature and SPF."),
+            '<p class="note">Mail sent by one of the domain\'s own allowed servers that failed either the signature or SPF. '
+            'It still passes DMARC on the other check, so it is delivered and the table above says "none failed", '
+            'but it means something we send is wrong: a failed signature usually means the message was altered after signing '
+            '(for example over-long lines re-wrapped by the mail server). A new case raises a push alert, and one seen in '
+            'the last 7 days counts toward Needs attention. %d shown of %d.</p>' % (len(half_rows), len(half_sel)),
             '<div class="section-title" id="own-failed">Our own mail that failed the checks, last 30 days</div>',
             table(["Domain", "Sending address", "What it is", "Network", "Messages#", "Receiver did", "Reported by", "First sent", "Last sent"],
                   own_failed, "None of our own mail failed the checks."),

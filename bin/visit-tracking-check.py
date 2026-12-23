@@ -7,6 +7,9 @@ Runs hourly from /etc/cron.d/visit-tracking-check. Checks, in order:
   1. mysql.service active and mysqld answering on its socket
   2. no "Database connection failed" from track.php in the Apache error log in the last hour
   3. if robertpowell.net served real pages in the last 3 h, at least one row landed in visits.events
+  4. the country database answers through the same library the pages use, as www-data (ROP-429):
+     since 23 Dec 2026 index, contact and privacy refuse EVERY visitor when it cannot, and the
+     updown.io nodes are whitelisted so they cannot see that
 Mails mail@robertpowell.com from server@robertpowell.net at most once per 6 h while broken,
 and once more when it recovers. State lives in /var/lib/visit-tracking-check/.
     --selftest   send the alert mail with fake findings; does not touch state
@@ -24,6 +27,9 @@ STATE = os.path.join(STATE_DIR, "state.json")
 REALERT_HOURS = 6
 HIT_WINDOW_H = 3          # how far back to compare page hits with DB rows
 MIN_HITS = 5              # fewer real hits than this and silence proves nothing
+GEO_LIB = "/var/www/shared/contact/geo-local.php"   # what check_allowed_ip.php uses
+GEO_PROBE = "8.8.8.8"                                 # a long-stable US address
+GEO_TAG = "COUNTRY LOOKUP:"
 OWN_IPS = {"127.0.0.1", "::1", "178.62.75.145", "188.166.137.38", "2a03:b0c0:1:e0:0:1:b4e7:8001"}
 
 now = datetime.now(timezone.utc)
@@ -113,6 +119,16 @@ def check():
                             f"visits.events gained 0 rows (newest row {datetime.fromtimestamp(newest, timezone.utc):%F %T} UTC)"
                             if newest else
                             f"robertpowell.net served {hits} pages in the last {HIT_WINDOW_H} h but visits.events gained 0 rows")
+    # 4. country database (ROP-429): check_allowed_ip.php fails closed, so a database that cannot
+    #    answer means a 403 for every visitor on index, contact and privacy.
+    rc, out, err = sh(["runuser", "-u", "www-data", "--", "php", "-r",
+                       'require "' + GEO_LIB + '"; echo var_export(\\GeoLocal\\country("' + GEO_PROBE + '"), true);'])
+    if out != "'US'":
+        why = out or " ".join(err.split()) or f"no answer, exit {rc}"
+        problems.append(f"{GEO_TAG} the country database cannot answer ({GEO_PROBE} -> {why[:160]}): "
+                        "the home, contact and privacy pages are refusing EVERY visitor with 403")
+    else:
+        notes.append(f"country database answers ({GEO_PROBE} -> US)")
     return problems, notes
 
 
@@ -140,6 +156,9 @@ FIX = ("Usual cause and fix (see 2026-10-23 incident):\n"
        "  install -d -o mysql -g adm -m 2750 /var/log/mysql\n"
        "  systemctl start mysql && mysqladmin ping\n"
        "Then check: tail /var/log/mysql/error.log ; grep 'Database connection failed' /var/log/apache2/error.log | tail\n"
+       "Country lookup (if listed): ls -l /var/lib/site-visitor-report/geo/GeoLite2-*.mmdb ; the files are\n"
+       "  refreshed by /usr/local/sbin/site-report-geodata (/etc/cron.d/site-report-geodata). Until the\n"
+       "  lookup answers, check_allowed_ip.php refuses every visitor (fails closed, ROP-429).\n"
        f"This check runs hourly ({sys.argv[0]}) and re-alerts every {REALERT_HOURS} h until the problem clears.")
 
 
@@ -155,11 +174,16 @@ def main():
     if problems:
         last = state.get("alerted_at", 0)
         if time.time() - last >= REALERT_HOURS * 3600:
-            body = ("Visit tracking on robertpowell.net is NOT recording.\n\nFindings:\n"
+            geo = any(p.startswith(GEO_TAG) for p in problems)
+            head = (("The country lookup on robertpowell.net is NOT answering, so its home, contact and privacy "
+                     "pages are refusing every visitor.\n" if geo else "")
+                    + ("Visit tracking on robertpowell.net is NOT recording.\n"
+                       if any(not p.startswith(GEO_TAG) for p in problems) else ""))
+            body = (head + "\nFindings:\n"
                     + "".join(f"  - {p}\n" for p in problems)
                     + ("\n" + "\n".join(notes) + "\n" if notes else "")
                     + "\n" + FIX)
-            mail("Visit tracking BROKEN", body)
+            mail("Country lookup BROKEN - pages refusing every visitor" if geo else "Visit tracking BROKEN", body)
             state.update(alerted_at=time.time(), broken_since=state.get("broken_since") or time.time())
             save_state(state)
             print("ALERT sent:", "; ".join(problems))
@@ -168,7 +192,8 @@ def main():
         return 1
     if state.get("broken_since"):
         dur = timedelta(seconds=int(time.time() - state["broken_since"]))
-        mail("Visit tracking recovered", f"Visit tracking is recording again after {dur}.\n\n" + "\n".join(notes))
+        mail("Visit tracking recovered", f"Visit tracking is recording again and the country lookup answers, after {dur}.\n\n"
+             + "\n".join(notes))
         save_state({})
         print("recovered, mail sent")
     else:

@@ -6,8 +6,9 @@
  * Australia, Norway, New Zealand, Iceland, and Japan.
  * Also whitelists specific IPs (the updown.io monitoring nodes and RP's home).
  *
- * If the country lookup itself fails (returns null or empty), the visitor is let
- * in and the failure is logged: it fails OPEN (see checkAllowedIP below).
+ * If the country cannot be established (the address is not in the database, or the
+ * database itself is unusable), the visitor is refused: it fails CLOSED (see
+ * checkAllowedIP below; RoPo, 23 Dec 2026, ROP-429).
  * The lookup is local (GeoLite2 on this box); no visitor data leaves the server.
  *
  * Usage (index.php, contact.php, privacy.php):
@@ -69,16 +70,23 @@ function checkAllowedIP($ip) {
     // Try to get country code
     $countryCode = getIPCountryCode($ip);
 
-    // FAIL OPEN: a null/empty result means the lookup itself failed (database
-    // missing or unreadable, address unknown to it) -- NOT that the visitor is
-    // from a disallowed country. Denying here once turned every lookup
-    // outage into a site-wide 403 that monitoring could not see, because the
-    // updown.io probe IPs are hard-whitelisted above and never reach this code.
-    // Allow the visitor through and log it. Deliberately NOT cached, so a
-    // transient failure cannot pin an IP open for the full 24h TTL.
-    if ($countryCode === null || trim($countryCode) === '') {
-        error_log("check_allowed_ip: geo lookup failed for {$ip} - failing OPEN");
-        return 1;
+    // FAIL CLOSED (RoPo, 23 Dec 2026, ROP-429): a visitor whose country cannot be
+    // established is refused, as ropo.uk's Apache and both boxes' nftables already do.
+    //  - '' = the address is not in the database: an ordinary refusal, cached like any
+    //    other decision (nftables already drops most such addresses before PHP).
+    //  - null = the database itself is missing or unreadable, so EVERY visitor is refused.
+    //    That used to be the reason for failing open: the updown.io nodes are whitelisted
+    //    above and never reach this line, so they cannot see such an outage. Now
+    //    /usr/local/bin/visit-tracking-check.py looks up a known address through this same
+    //    library every hour and emails RoPo when the database cannot answer. Not cached,
+    //    so the pages recover the moment the database does.
+    if ($countryCode === null) {
+        error_log("check_allowed_ip: country database unusable (lookup for {$ip}) - failing CLOSED with 403");
+        return 0;
+    }
+    if (trim($countryCode) === '') {
+        saveAllowedIPCache($ip, 0);
+        return 0;
     }
 
     // Lookup succeeded, so this is a real allow/deny decision on a known country

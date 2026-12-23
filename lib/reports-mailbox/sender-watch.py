@@ -129,8 +129,8 @@ def main():
         return 0
     rows = db.execute(
         "SELECT r.domain, w.source_ip, coalesce(w.count,0), coalesce(w.dkim,''), coalesce(w.disposition,'?'), r.org, "
-        "r.date_begin, r.date_end FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report WHERE r.date_begin>?",
-        (now - 400 * 86400,)).fetchall()
+        "r.date_begin, r.date_end, coalesce(w.spf,'') FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report "
+        "WHERE r.date_begin>?", (now - 400 * 86400,)).fetchall()
     last_seen = {k: v or 0 for k, v in db.execute(
         "SELECT kind, max(received) FROM messages WHERE disposition='accepted' GROUP BY kind")}
     dmarc_last = {k: v or 0 for k, v in db.execute(
@@ -239,8 +239,13 @@ def main():
     # 2. sort, then alert on anything new
     sorter = senders.Sorter(conf)
     seen = {}
-    for dom, ip, n, dk, disp, org, t0, t1 in rows:
+    halves = {}      # our own servers' mail that passed on one check only (delivered, so nothing else flags it)
+    for dom, ip, n, dk, disp, org, t0, t1, sp in rows:
         kind, label = sorter.kind(dom, ip, dk == "pass", t0)
+        if kind == "ours" and sorter.auth is not None and senders.half_failed(dk, sp):
+            h = halves.setdefault("%s %s %s" % (dom, ip, senders.half_failed(dk, sp)), {"n": 0, "last": t1})
+            h["n"] += n
+            h["last"] = max(h["last"], t1)
         if kind not in ("forger", "former_late") or ip not in ptr and kind == "forger":
             continue                      # an address not yet named is left for the next run
         s = seen.setdefault((kind, ip), {"doms": set(), "n": 0, "first": t0, "last": t1, "did": {}, "label": label})
@@ -269,6 +274,31 @@ def main():
     elif first_run:
         for k, s in seen.items():
             state["alerted"]["%s %s" % k] = now       # first run: learn what is already known, no alert
+
+    # 2b. our own servers failing one check: one push per (domain, server, check). A case that
+    # goes quiet for 14 days and then comes back alerts again. The first run with this check
+    # learns what is already on record without alerting.
+    learning = "half" not in state
+    known = state.setdefault("half", {})
+    fresh_half = []
+    for key, h in halves.items():
+        if h["last"] < recent:
+            continue
+        if not learning and h["last"] - known.get(key, 0) > 14 * 86400:
+            fresh_half.append((key, h))
+        else:
+            known[key] = max(known.get(key, 0), h["last"])
+    if fresh_half:
+        lines = []
+        for key, h in sorted(fresh_half, key=lambda x: -x[1]["n"])[:6]:
+            dom, ip, what = key.split(" ", 2)
+            lines.append("%s from %s (%s): %s failed, %d msg, still delivered" % (dom, ip, sorter.name(ip) or "our server", what, h["n"]))
+        title = "Reports: our own mail is failing one check (%d case%s)" % (len(fresh_half), "" if len(fresh_half) == 1 else "s")
+        if not push or pushover(title, "\n".join(lines)):
+            for key, h in fresh_half:
+                known[key] = h["last"]
+        else:
+            pending = True
 
     # 3. drafts for forgers active in the window (once per server)
     window = now - ab.get("window_days", 14) * 86400

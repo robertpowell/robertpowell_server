@@ -213,6 +213,15 @@
       "from": "2026-12-15",
       "until": "2026-12-17",
       "label": "our own testing while the mailbox was being built (marked by RP 23 Dec)"
+    },
+    {
+      "domain": "robertpowell.com",
+      "ips": [
+        "202.12.124.196"
+      ],
+      "from": "2026-12-02",
+      "until": "2026-12-03",
+      "label": "probably our own hand-made test of 2 Dec, passed on by Fastmail (marked by RP 23 Dec)"
     }
   ]
 }
