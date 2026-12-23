@@ -1,227 +1,253 @@
 {
-  "domain": "reports.robertpowell.co",
-  "authserv_id": "mx.reports.robertpowell.co",
-  "addresses": {
-    "dmarc": "dmarc",
-    "tlsrpt": "tlsrpt",
-    "alerts-eb7718f815": "alerts",
-    "certs-a907f9bc8c": "certs"
+ "domain": "reports.robertpowell.co",
+ "authserv_id": "mx.reports.robertpowell.co",
+ "addresses": {
+  "dmarc": "dmarc",
+  "tlsrpt": "tlsrpt",
+  "alerts-eb7718f815": "alerts",
+  "certs-a907f9bc8c": "certs"
+ },
+ "trust_local": true,
+ "own_domains": [
+  "robertpowell.co",
+  "robertpowell.com",
+  "robertpowell.net",
+  "robertpowell.org",
+  "rpowell.co.uk",
+  "ultrasecret.net",
+  "highlyconfidential.co.uk",
+  "ittybit.co.uk",
+  "mpowell.co.uk",
+  "mpowell.uk",
+  "jopowell.net",
+  "jopowell.co.uk",
+  "jopowell.uk",
+  "oliverpowell.com",
+  "oliverpowell.net",
+  "oliverpowell.co.uk",
+  "oliverpowell.org",
+  "fleetfootclinic.co.uk",
+  "fleetfootclinic.com",
+  "fleetfootclinic.net",
+  "fleetfootclinic.uk",
+  "ropo.co",
+  "ropo.co.uk",
+  "ropo.ltd",
+  "ropo.uk",
+  "ropo.work",
+  "ropoapps.com"
+ ],
+ "known_senders": {
+  "google.com": "Google",
+  "microsoft.com": "Microsoft",
+  "outlook.com": "Microsoft",
+  "yahoo.com": "Yahoo",
+  "fastmaildmarc.com": "Fastmail",
+  "fastmail.com": "Fastmail",
+  "messagingengine.com": "Fastmail",
+  "amazonses.com": "Amazon",
+  "mimecastreport.com": "Mimecast",
+  "comcast.net": "Comcast",
+  "zoho.com": "Zoho",
+  "zoho.eu": "Zoho",
+  "mail.ru": "Mail.ru",
+  "robertpowell.co": "own domain",
+  "robertpowell.com": "own domain",
+  "robertpowell.net": "own domain",
+  "robertpowell.org": "own domain",
+  "rpowell.co.uk": "own domain",
+  "ultrasecret.net": "own domain",
+  "highlyconfidential.co.uk": "own domain",
+  "ittybit.co.uk": "own domain",
+  "jopowell.net": "own domain",
+  "oliverpowell.com": "own domain",
+  "cisco.com": "Cisco",
+  "dmarc25.jp": "DMARC25 (Japan)",
+  "ezweb.ne.jp": "KDDI ezweb",
+  "fastmailsystem.com": "Fastmail",
+  "financial-ombudsman.org.uk": "Financial Ombudsman Service",
+  "gmx.net": "GMX",
+  "hostfactory.ch": "Hostfactory",
+  "secureserver.net": "GoDaddy",
+  "web.de": "WEB.DE",
+  "cloudflare.com": "Cloudflare"
+ },
+ "expected": [
+  {
+   "name": "Heartbeat from this box",
+   "kind": "alerts",
+   "sender": "this box",
+   "subject_like": "[HEARTBEAT]%",
+   "every_hours": 26,
+   "since": 1797355510
   },
-  "trust_local": true,
-  "own_domains": [
-    "robertpowell.co",
-    "robertpowell.com",
-    "robertpowell.net",
-    "robertpowell.org",
-    "rpowell.co.uk",
-    "ultrasecret.net",
-    "highlyconfidential.co.uk",
-    "ittybit.co.uk",
-    "mpowell.co.uk",
-    "mpowell.uk",
-    "jopowell.net",
-    "jopowell.co.uk",
-    "jopowell.uk",
-    "oliverpowell.com",
-    "oliverpowell.net",
-    "oliverpowell.co.uk",
-    "oliverpowell.org",
-    "fleetfootclinic.co.uk",
-    "fleetfootclinic.com",
-    "fleetfootclinic.net",
-    "fleetfootclinic.uk",
-    "ropo.co",
-    "ropo.co.uk",
-    "ropo.ltd",
-    "ropo.uk",
-    "ropo.work",
-    "ropoapps.com"
-  ],
-  "known_senders": {
-    "google.com": "Google",
-    "microsoft.com": "Microsoft",
-    "outlook.com": "Microsoft",
-    "yahoo.com": "Yahoo",
-    "fastmaildmarc.com": "Fastmail",
-    "fastmail.com": "Fastmail",
-    "messagingengine.com": "Fastmail",
-    "amazonses.com": "Amazon",
-    "mimecastreport.com": "Mimecast",
-    "comcast.net": "Comcast",
-    "zoho.com": "Zoho",
-    "zoho.eu": "Zoho",
-    "mail.ru": "Mail.ru",
-    "robertpowell.co": "own domain",
-    "robertpowell.com": "own domain",
-    "robertpowell.net": "own domain",
-    "robertpowell.org": "own domain",
-    "rpowell.co.uk": "own domain",
-    "ultrasecret.net": "own domain",
-    "highlyconfidential.co.uk": "own domain",
-    "ittybit.co.uk": "own domain",
-    "jopowell.net": "own domain",
-    "oliverpowell.com": "own domain",
-    "cisco.com": "Cisco",
-    "dmarc25.jp": "DMARC25 (Japan)",
-    "ezweb.ne.jp": "KDDI ezweb",
-    "fastmailsystem.com": "Fastmail",
-    "financial-ombudsman.org.uk": "Financial Ombudsman Service",
-    "gmx.net": "GMX",
-    "hostfactory.ch": "Hostfactory",
-    "secureserver.net": "GoDaddy",
-    "web.de": "WEB.DE",
-    "cloudflare.com": "Cloudflare"
+  {
+   "name": "DMARC report about robertpowell.net",
+   "kind": "dmarc",
+   "domain": "robertpowell.net",
+   "every_hours": 72,
+   "since": 1797355510
   },
-  "expected": [
-    {
-      "name": "Heartbeat from this box",
-      "kind": "alerts",
-      "sender": "this box",
-      "subject_like": "[HEARTBEAT]%",
-      "every_hours": 26,
-      "since": 1797355510
-    },
-    {
-      "name": "DMARC report about robertpowell.net",
-      "kind": "dmarc",
-      "domain": "robertpowell.net",
-      "every_hours": 72,
-      "since": 1797355510
-    },
-    {
-      "name": "DMARC report about robertpowell.com",
-      "kind": "dmarc",
-      "domain": "robertpowell.com",
-      "every_hours": 72,
-      "since": 1797362509
-    },
-    {
-      "name": "DMARC report about highlyconfidential.co.uk",
-      "kind": "dmarc",
-      "domain": "highlyconfidential.co.uk",
-      "every_hours": 72,
-      "since": 1797362611
-    },
-    {
-      "name": "DMARC report about rpowell.co.uk",
-      "kind": "dmarc",
-      "domain": "rpowell.co.uk",
-      "every_hours": 72,
-      "since": 1797362611
-    },
-    {
-      "name": "DMARC report about ultrasecret.net",
-      "kind": "dmarc",
-      "domain": "ultrasecret.net",
-      "every_hours": 72,
-      "since": 1797362611
-    },
-    {
-      "name": "DMARC report about robertpowell.org",
-      "kind": "dmarc",
-      "domain": "robertpowell.org",
-      "every_hours": 72,
-      "since": 1797362611
-    },
-    {
-      "name": "DMARC report about ittybit.co.uk",
-      "kind": "dmarc",
-      "domain": "ittybit.co.uk",
-      "every_hours": 72,
-      "since": 1797362611
-    },
-    {
-      "name": "DMARC report about jopowell.net",
-      "kind": "dmarc",
-      "domain": "jopowell.net",
-      "every_hours": 72,
-      "since": 1797362611
-    },
-    {
-      "name": "DMARC report about oliverpowell.com",
-      "kind": "dmarc",
-      "domain": "oliverpowell.com",
-      "every_hours": 72,
-      "since": 1797362611
-    },
-    {
-      "name": "DMARC report about robertpowell.co",
-      "kind": "dmarc",
-      "domain": "robertpowell.co",
-      "every_hours": 72,
-      "since": 1797362611
-    },
-    {
-      "name": "DMARC report about ropo.uk",
-      "kind": "dmarc",
-      "domain": "ropo.uk",
-      "every_hours": 72,
-      "since": 1797362611
-    },
-    {
-      "name": "DMARC report about fleetfootclinic.co.uk",
-      "kind": "dmarc",
-      "domain": "fleetfootclinic.co.uk",
-      "every_hours": 72,
-      "since": 1797362611
-    },
-    {
-      "name": "Certificate notices from Cloudflare",
-      "kind": "certs",
-      "sender": "Cloudflare",
-      "every_hours": 72,
-      "since": 1797413293
-    }
-  ],
-  "forward": {
-    "domain": "in.reports.robertpowell.co",
-    "local": "fwd-b38e0584361f"
+  {
+   "name": "DMARC report about robertpowell.com",
+   "kind": "dmarc",
+   "domain": "robertpowell.com",
+   "every_hours": 72,
+   "since": 1797362509
   },
-  "accept_new_report_senders": true,
-  "former_servers": [
-    {
-      "ip": "85.118.236.3",
-      "label": "old cPanel server (KDAWS)",
-      "until": "2026-11-25"
-    }
-  ],
-  "relays": [
-    {
-      "suffix": "messagingengine.com",
-      "kind": "forwarder",
-      "label": "Fastmail forwarding server"
-    },
-    {
-      "suffix": "cloud-sec-av.com",
-      "kind": "filter",
-      "label": "Check Point mail filter at the recipient"
-    }
-  ],
-  "abuse": {
-    "min_messages": 5,
-    "min_days": 2,
-    "window_days": 14,
-    "alert_within_days": 7
+  {
+   "name": "DMARC report about highlyconfidential.co.uk",
+   "kind": "dmarc",
+   "domain": "highlyconfidential.co.uk",
+   "every_hours": 72,
+   "since": 1797362611
   },
-  "explained": [
-    {
-      "domain": "reports.robertpowell.co",
-      "ips": [
-        "103.168.172.195",
-        "103.168.172.198"
-      ],
-      "from": "2026-12-15",
-      "until": "2026-12-17",
-      "label": "our own testing while the mailbox was being built (marked by RP 23 Dec)"
-    },
-    {
-      "domain": "robertpowell.com",
-      "ips": [
-        "202.12.124.196"
-      ],
-      "from": "2026-12-02",
-      "until": "2026-12-03",
-      "label": "probably our own hand-made test of 2 Dec, passed on by Fastmail (marked by RP 23 Dec)"
-    }
-  ]
+  {
+   "name": "DMARC report about rpowell.co.uk",
+   "kind": "dmarc",
+   "domain": "rpowell.co.uk",
+   "every_hours": 72,
+   "since": 1797362611
+  },
+  {
+   "name": "DMARC report about ultrasecret.net",
+   "kind": "dmarc",
+   "domain": "ultrasecret.net",
+   "every_hours": 72,
+   "since": 1797362611
+  },
+  {
+   "name": "DMARC report about robertpowell.org",
+   "kind": "dmarc",
+   "domain": "robertpowell.org",
+   "every_hours": 72,
+   "since": 1797362611
+  },
+  {
+   "name": "DMARC report about ittybit.co.uk",
+   "kind": "dmarc",
+   "domain": "ittybit.co.uk",
+   "every_hours": 72,
+   "since": 1797362611
+  },
+  {
+   "name": "DMARC report about jopowell.net",
+   "kind": "dmarc",
+   "domain": "jopowell.net",
+   "every_hours": 72,
+   "since": 1797362611
+  },
+  {
+   "name": "DMARC report about oliverpowell.com",
+   "kind": "dmarc",
+   "domain": "oliverpowell.com",
+   "every_hours": 72,
+   "since": 1797362611
+  },
+  {
+   "name": "DMARC report about robertpowell.co",
+   "kind": "dmarc",
+   "domain": "robertpowell.co",
+   "every_hours": 72,
+   "since": 1797362611
+  },
+  {
+   "name": "DMARC report about ropo.uk",
+   "kind": "dmarc",
+   "domain": "ropo.uk",
+   "every_hours": 72,
+   "since": 1797362611
+  },
+  {
+   "name": "DMARC report about fleetfootclinic.co.uk",
+   "kind": "dmarc",
+   "domain": "fleetfootclinic.co.uk",
+   "every_hours": 72,
+   "since": 1797362611
+  },
+  {
+   "name": "Certificate notices from Cloudflare",
+   "kind": "certs",
+   "sender": "Cloudflare",
+   "every_hours": 72,
+   "since": 1797413293
+  }
+ ],
+ "forward": {
+  "domain": "in.reports.robertpowell.co",
+  "local": "fwd-b38e0584361f"
+ },
+ "accept_new_report_senders": true,
+ "former_servers": [
+  {
+   "ip": "85.118.236.3",
+   "label": "old cPanel server (KDAWS)",
+   "until": "2026-11-25"
+  }
+ ],
+ "relays": [
+  {
+   "suffix": "messagingengine.com",
+   "kind": "forwarder",
+   "label": "Fastmail forwarding server"
+  },
+  {
+   "suffix": "cloud-sec-av.com",
+   "kind": "filter",
+   "label": "Check Point mail filter at the recipient"
+  }
+ ],
+ "abuse": {
+  "min_messages": 5,
+  "min_days": 2,
+  "window_days": 14,
+  "alert_within_days": 7
+ },
+ "explained": [
+  {
+   "domain": "reports.robertpowell.co",
+   "ips": [
+    "103.168.172.195",
+    "103.168.172.198"
+   ],
+   "from": "2026-12-15",
+   "until": "2026-12-17",
+   "label": "our own testing while the mailbox was being built (marked by RP 23 Dec)"
+  },
+  {
+   "domain": "robertpowell.com",
+   "ips": [
+    "202.12.124.196"
+   ],
+   "from": "2026-12-02",
+   "until": "2026-12-03",
+   "label": "probably our own hand-made test of 2 Dec, passed on by Fastmail (marked by RP 23 Dec)"
+  }
+ ],
+ "reviewed": [
+  {
+   "domain": "robertpowell.net",
+   "ips": [
+    "92.204.71.227"
+   ],
+   "until": "2026-12-23",
+   "note": "GoDaddy shared relay, 1 message 22 Dec, quarantined; not ours; no abuse report for a single message (RP 23 Dec)"
+  },
+  {
+   "domain": "ropo.uk",
+   "ips": [
+    "46.101.0.165"
+   ],
+   "until": "2026-12-24",
+   "note": "NDA Daily Report lines re-wrapped after signing; fixed and deployed 23 Dec 11:33 UTC (ROP-427); the 09:00 report of 23 Dec still went out broken"
+  },
+  {
+   "domain": "robertpowell.net",
+   "ips": [
+    "178.62.75.145"
+   ],
+   "until": "2026-11-25",
+   "note": "single signature failure 24 Nov, probably a fail2ban ban email; those stopped 2 Dec"
+  }
+ ]
 }

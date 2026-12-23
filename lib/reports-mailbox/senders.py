@@ -72,10 +72,17 @@ class Sorter:
         day = lambda v: int(datetime.strptime(v, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
         self.explained = [(e["domain"], set(e["ips"]), day(e["from"]), day(e["until"]), e["label"])
                           for e in conf.get("explained", [])]
+        # Looked into by hand: shown amber, not red, for mail sent before "until". Anything later is new and red again.
+        self.reviewed = [(e["domain"], set(e["ips"]), day(e["until"]), e.get("note", ""))
+                         for e in conf.get("reviewed", [])]
         self.relays = [(r["suffix"].lower(), r["kind"], r["label"]) for r in conf.get("relays", [])]
 
     def name(self, ip):
         return self.ptr.get(ip, "")
+
+    def looked_at(self, domain, ip, when):
+        """True if RP has had this address looked into and the mail was sent before the review's cut-off."""
+        return any(domain == d and ip in ips and when < until for d, ips, until, _ in self.reviewed)
 
     def kind(self, domain, ip, dkim_pass, when):
         """-> (kind, label). label is a short description for the dashboard, '' if none."""

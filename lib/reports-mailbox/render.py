@@ -49,6 +49,7 @@ td.wrap{white-space:normal;word-break:break-word;min-width:200px;max-width:340px
 .pill::before{font-weight:700;margin-right:5px}
 .pill.good{border-color:var(--good)}.pill.good::before{content:"\\2713";color:var(--good)}
 a.todo{display:inline-block;margin-top:4px;color:var(--bad);font-weight:600;text-decoration:underline}
+a.seen{display:inline-block;margin-top:4px;color:var(--warn);text-decoration:underline}
 .section-title{scroll-margin-top:12px}
 .pill.warn{border-color:var(--warn)}.pill.warn::before{content:"!";color:var(--warn)}
 .pill.bad{border-color:var(--bad)}.pill.bad::before{content:"\\2715";color:var(--bad)}
@@ -455,13 +456,11 @@ def main():
     tl = q("SELECT coalesce(sum(p.ok),0), coalesce(sum(p.failed),0) FROM tls_policies p JOIN tls_reports r "
            "ON r.id=p.report WHERE r.date_end>?", d7)[0]
     # ---- DMARC
-    dmarc_dom = [(d, n, tot or 0, (tot or 0) - (bad or 0),
-                  pill("bad", "%d failed" % bad) if bad else pill("good", "none failed"), day(lastbad) if lastbad else "", orgs)
-                 for d, n, tot, bad, orgs, lastbad in q(
+    dmarc_dom_raw = q(
         "SELECT r.domain, count(DISTINCT r.id), sum(w.count), sum(CASE WHEN %s THEN w.count ELSE 0 END), "
         "group_concat(DISTINCT r.org), max(CASE WHEN %s THEN r.date_begin END) FROM dmarc_reports r "
         "LEFT JOIN dmarc_rows w ON w.report=r.id "
-        "WHERE r.date_end>? GROUP BY r.domain ORDER BY r.domain" % (FAIL, FAIL), d30)]
+        "WHERE r.date_end>? GROUP BY r.domain ORDER BY r.domain" % (FAIL, FAIL), d30)
     dmarc_fail = q(
         "SELECT r.domain, w.source_ip, coalesce(w.header_from,''), sum(w.count), coalesce(w.dkim,'?'), coalesce(w.spf,'?'), "
         "coalesce(w.disposition,'?'), group_concat(DISTINCT r.org), max(r.date_end) FROM dmarc_rows w JOIN dmarc_reports r "
@@ -473,23 +472,31 @@ def main():
     sorter, geo = senders.Sorter(conf), Geo()
     auth = sorter.auth
     groups = {}
+    open_dom, open7 = {}, 0     # failed-both messages nobody has explained or looked at: these stay red (RP 23 Dec 2026)
     half = {}        # our own servers' mail that passed on one check only: delivered, so easy to miss (ROP-427)
     for dom_, ip, n, dk, disp, org, t0, t1, sp in q(
             "SELECT r.domain, w.source_ip, w.count, coalesce(w.dkim,''), coalesce(w.disposition,'?'), r.org, "
             "r.date_begin, r.date_end, coalesce(w.spf,'') FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report "
             "WHERE r.date_end>?", d30):
         kind, what = sorter.kind(dom_, ip, dk == "pass", t0)
+        seen = sorter.looked_at(dom_, ip, t0)
+        if dk != "pass" and sp != "pass" and not seen and kind in ("ours", "forger", "former_late") and auth is not None:
+            open_dom[dom_] = open_dom.get(dom_, 0) + (n or 0)
+            if t1 > d7:
+                open7 += n or 0
         if kind == "ours":
             failed = senders.half_failed(dk, sp)
             if failed and auth is not None:
-                h = half.setdefault((dom_, ip, failed), {"n": 0, "days": set(), "orgs": set(), "first": t0, "last": t1})
+                h = half.setdefault((dom_, ip, failed), {"n": 0, "days": set(), "orgs": set(), "first": t0, "last": t1, "open": False})
+                h["open"] = h["open"] or not seen
                 h["n"] += n or 0
                 h["days"].add(t0 // 86400)
                 h["orgs"].add(org or "?")
                 h["first"], h["last"] = min(h["first"], t0), max(h["last"], t1)
             continue
         kind = "own" if kind in senders.OWN_FAILED else kind
-        g = groups.setdefault((dom_, ip, kind, what), {"n": 0, "did": {}, "orgs": set(), "first": t0, "last": t1})
+        g = groups.setdefault((dom_, ip, kind, what), {"n": 0, "did": {}, "orgs": set(), "first": t0, "last": t1, "open": False})
+        g["open"] = g["open"] or not seen
         g["n"] += n or 0
         g["did"][disp] = g["did"].get(disp, 0) + (n or 0)
         g["orgs"].add(org or "?")
@@ -498,12 +505,22 @@ def main():
         sel = sorted(((k, g) for k, g in groups.items() if k[2] == kind), key=lambda x: (-x[1]["last"], -x[1]["n"]))
         return len(sel), sum(g["n"] for _, g in sel), [
             (k[0], k[1], k[3] if kind == "own" else (sorter.name(k[1]) or "no name"), geo.where(k[1]), g["n"], did(g["did"]),
-             ", ".join(sorted(g["orgs"]))[:60], day(g["first"]), day(g["last"] - 1)) for k, g in sel[:40]]   # a day's report ends at the next midnight
+             ", ".join(sorted(g["orgs"]))[:60], day(g["first"]), day(g["last"] - 1)) + (
+                 (pill("bad", "New") if g["open"] else pill("warn", "Looked at"),) if kind == "forger" else ())
+            for k, g in sel[:40]]   # a day's report ends at the next midnight
     not_ours_n, not_ours_msgs, not_ours = rows_for("forger")
+    not_ours_open = sum(1 for k, g in groups.items() if k[2] == "forger" and g["open"])
+    not_ours_seen = not_ours_n - not_ours_open
+    dmarc_dom = [(d, n, tot or 0, (tot or 0) - (bad or 0),
+                  pill("bad", "%d failed" % bad) if open_dom.get(d) else pill("warn", "%d failed, explained" % bad) if bad
+                  else pill("good", "none failed"), day(lastbad) if lastbad else "", orgs)
+                 for d, n, tot, bad, orgs, lastbad in dmarc_dom_raw]
     half_sel = sorted(half.items(), key=lambda x: (-x[1]["last"], -x[1]["n"]))
-    half_rows = [(k[0], k[1], sorter.name(k[1]) or "no name", pill("bad", k[2] + " failed"), h["n"], len(h["days"]),
+    half_rows = [(k[0], k[1], sorter.name(k[1]) or "no name",
+                  pill("bad", k[2] + " failed") if h["open"] else pill("warn", k[2] + " failed, looked at"), h["n"], len(h["days"]),
                   ", ".join(sorted(h["orgs"]))[:60], day(h["first"]), day(h["last"] - 1)) for k, h in half_sel[:40]]
-    half_recent = sum(1 for _, h in half_sel if h["last"] > d7)      # still happening: counts toward Needs attention
+    half_recent = sum(1 for _, h in half_sel if h["last"] > d7 and h["open"])      # still happening: counts toward Needs attention
+    half_seen = sum(1 for _, h in half_sel if h["last"] > d7 and not h["open"])
     own_n, own_msgs, own_failed = rows_for("own")
     relayed_n, relayed_msgs, relayed = rows_for("forwarded")
     retired_sending = sum(1 for k in groups if "after it was retired" in k[3])
@@ -542,7 +559,7 @@ def main():
     last_rows = [(d_, when(x["dmarc"]) if x["dmarc"] else never, x["by"][:30], day(x["covers"] - 1) if x["covers"] else "",
                   when(x["tls"]) if x["tls"] else never, when(x["cert"]) if x["cert"] else never)
                  for d_, x in sorted(last.items()) if d_ in conf["own_domains"] or x["dmarc"] or x["tls"] or x["cert"]]
-    attention = half_recent + overdue + quar7 + (1 if not_ours_n else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending + cert_bad + odd24
+    attention = half_recent + overdue + quar7 + (1 if not_ours_open else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending + cert_bad + odd24
     tiles = [
         tile("Certificates, last 30 days", "{:,}".format(certs["total"]),
              (pill("bad", "%d NOT OURS" % certs["bad"]) if certs["bad"] else
@@ -550,13 +567,15 @@ def main():
               pill("good", "All ours") if certs["total"] else pill("info", "No notices yet"))
              + ' <a href="/certificates.html">details</a>'),
         tile("Forging servers, last 30 days", "%d" % not_ours_n,
-             (pill("bad", "%d message%s forging our domains" % (not_ours_msgs, "" if not_ours_msgs == 1 else "s")) if not_ours_n
+             (pill("bad", "%d message%s forging our domains" % (not_ours_msgs, "" if not_ours_msgs == 1 else "s")) if not_ours_open
+              else pill("warn", "%d looked at, nothing new" % not_ours_seen) if not_ours_n
               else pill("good", "Nobody forged our domains")) if auth is not None
              else pill("bad", "List of our servers is missing")),
-        tile("Needs attention", attention, pill("good", "Nothing outstanding") if not attention else "<br>".join(
-            '<a class="todo" href="%s">%s</a>' % (href, e(label)) for n, href, label in (
+        tile("Needs attention", attention, "<br>".join(
+            ([pill("good", "Nothing outstanding")] if not attention else []) +
+            ['<a class="todo" href="%s">%s</a>' % (href, e(label)) for n, href, label in (
                 (cert_bad, "/certificates.html", "%d certificate%s not ours" % (cert_bad, "" if cert_bad == 1 else "s")),
-                (not_ours_n, "#forging", "%d forging server%s" % (not_ours_n, "" if not_ours_n == 1 else "s")),
+                (not_ours_open, "#forging", "%d forging server%s" % (not_ours_open, "" if not_ours_open == 1 else "s")),
                 (retired_sending, "#own-failed", "Retired server is sending again"),
                 (half_recent, "#half", "%d of our servers failing one check" % half_recent if half_recent != 1
                  else "1 of our servers failing one check"),
@@ -565,10 +584,15 @@ def main():
                 (tl[1], "#tls-failures", "%d failed TLS deliver%s" % (tl[1], "y" if tl[1] == 1 else "ies")),
                 (odd24, "#unexpected", "%d unexpected message%s today" % (odd24, "" if odd24 == 1 else "s")),
                 (quar7, "#quarantined", "%d message%s in quarantine" % (quar7, "" if quar7 == 1 else "s")),
-            ) if n)),
+            ) if n] +
+            ['<a class="seen" href="%s">%s</a>' % (href, e(label)) for n, href, label in (
+                (not_ours_seen, "#forging", "%d forging server%s looked at" % (not_ours_seen, "" if not_ours_seen == 1 else "s")),
+                (half_seen, "#half", "%d own-server failure%s looked at" % (half_seen, "" if half_seen == 1 else "s")),
+            ) if n])),
         tile("Mail, last 24 hours", acc24 + drop24, "%d accepted, %d recorded and dropped" % (acc24, drop24)),
         tile("DMARC, last 7 days", "%d" % dm[0] if dm[0] else "0",
-             ("messages reported; " + (pill("bad", "%d failed both checks" % dm[1]) if dm[1] else pill("good", "all passed")))
+             ("messages reported; " + (pill("bad", "%d failed both checks" % dm[1]) if open7 else
+                                      pill("warn", "%d failed, all explained" % dm[1]) if dm[1] else pill("good", "all passed")))
              if dm[0] else "no reports received yet"),
         tile("TLS delivery, last 7 days", "%d" % (tl[0] + tl[1]),
              ("sessions reported; " + (pill("bad", "%d failed" % tl[1]) if tl[1] else pill("good", "none failed")))
@@ -634,13 +658,15 @@ def main():
             table(["Domain", "Reports#", "Messages#", "Passed#", "Result", "Last failure", "Reported by"], dmarc_dom,
                   "No DMARC reports have been received yet. The first are due within a day of a domain's report address being pointed here."),
             '<div class="section-title" id="forging">Forging servers: sent as one of our domains, last 30 days</div>',
-            table(["Domain used", "Sending address", "Server name", "Network", "Messages#", "Receiver did", "Reported by", "First sent", "Last sent"],
+            table(["Domain used", "Sending address", "Server name", "Network", "Messages#", "Receiver did", "Reported by", "First sent", "Last sent", "Status"],
                   not_ours, "No server forged any of our domains."),
             '<p class="note">Each address here sent mail claiming to be from the domain, is not one of its allowed servers, '
             'carried no valid signature from it, and is not a known forwarder, mail filter or past server of ours. '
             'A new one raises a push alert, and an abuse report is drafted once it passes the threshold. '
             'Dates in these three tables are the days the mail was sent and handled by the receiver, not the day the '
             'report reached us; receivers report by the day, so there is no time of day. '
+            'Red is new. Amber means it has been looked into and nothing has come from that address since; '
+            'it turns red again if the address sends after the day it was looked at. '
             'Most recent first, %d shown of %d.</p>' % (len(not_ours), not_ours_n),
             '<div class="section-title" id="abuse">Abuse reports</div>',
             table(["Drafted", "To", "Subject", "Evidence lines#", "Status", "Folder on the box"], drafts, "No abuse reports have been drafted."),
@@ -653,7 +679,7 @@ def main():
             'It still passes DMARC on the other check, so it is delivered and the table above says "none failed", '
             'but it means something we send is wrong: a failed signature usually means the message was altered after signing '
             '(for example over-long lines re-wrapped by the mail server). A new case raises a push alert, and one seen in '
-            'the last 7 days counts toward Needs attention. %d shown of %d.</p>' % (len(half_rows), len(half_sel)),
+            'the last 7 days counts toward Needs attention, until it has been looked at (amber). %d shown of %d.</p>' % (len(half_rows), len(half_sel)),
             '<div class="section-title" id="own-failed">Our own mail that failed the checks, last 30 days</div>',
             table(["Domain", "Sending address", "What it is", "Network", "Messages#", "Receiver did", "Reported by", "First sent", "Last sent"],
                   own_failed, "None of our own mail failed the checks."),
