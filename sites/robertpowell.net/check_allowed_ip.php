@@ -4,17 +4,15 @@
  *
  * Checks if IP is from: US, UK, EU members, Canada, Switzerland,
  * Australia, Norway, New Zealand, Iceland, and Japan.
- * Also whitelists specific IPs (e.g. updown.io monitoring nodes).
+ * Also whitelists specific IPs (the updown.io monitoring nodes and RP's home).
  *
- * If the country lookup fails (returns null or empty), $isAllowed will be set to 0.
+ * If the country lookup itself fails (returns null or empty), the visitor is let
+ * in and the failure is logged: it fails OPEN (see checkAllowedIP below).
+ * The lookup is local (GeoLite2 on this box); no visitor data leaves the server.
  *
- * Usage:
- *   $remoteaddr = $_SERVER['REMOTE_ADDR'];
- *   $isAllowed = checkAllowedIP($remoteaddr);
- *   if ($isAllowed == 1) {
- *       // Allowed country - proceed with UserStack
- *   } else {
- *       // Not in allowed list or lookup failed - skip UserStack
+ * Usage (index.php, contact.php, privacy.php):
+ *   if (checkAllowedIP($_SERVER['REMOTE_ADDR']) == 0) {
+ *       // Not from an allowed country: answer 403 with 403.html
  *   }
  */
 
@@ -30,20 +28,33 @@ function checkAllowedIP($ip) {
         return 0;
     }
 
-    // Whitelisted IPs bypass country check (updown.io monitoring nodes + web server)
+    // Whitelisted IPs bypass the country check: the updown.io monitoring nodes, v4 and v6,
+    // as listed live at https://updown.io/api/nodes (checked 23 Dec 2026, ROP-428: Montreal
+    // retired, Toronto added), and RP's home.
     $whitelistedIPs = [
-        '45.32.74.41',      // updown.io - Los Angeles, US
-        '104.238.136.194',  // updown.io - Miami, US
-        '192.99.37.47',     // updown.io - Montreal, Canada
-        '91.121.222.175',   // updown.io - Roubaix, France
-        '104.238.159.87',   // updown.io - Frankfurt, Germany
-        '102.212.60.78',    // updown.io - Cape Town, South Africa
-        '135.181.102.135',  // updown.io - Helsinki, Finland
-        '45.32.107.181',    // updown.io - Singapore
-        '45.76.104.117',    // updown.io - Tokyo, Japan
-        '45.63.29.207',     // updown.io - Sydney, Australia
-        '178.63.21.176',    // updown.io - Web server
-        '81.103.25.79',     // RP home - always allow
+        '102.212.60.78',          // updown.io - Cape Town, South Africa
+        '2c0f:c40:4003:4::2',     // updown.io - Cape Town, South Africa
+        '178.63.21.176',          // updown.io - Falkenstein, Germany
+        '2a01:4f8:141:441a::2',   // updown.io - Falkenstein, Germany
+        '104.238.159.87',         // updown.io - Frankfurt, Germany
+        '2001:19f0:6c01:145::1',  // updown.io - Frankfurt, Germany
+        '135.181.102.135',        // updown.io - Helsinki, Finland
+        '2a01:4f9:c010:d5f9::1',  // updown.io - Helsinki, Finland
+        '45.32.74.41',            // updown.io - Los Angeles, US
+        '2001:19f0:6001:2c6::1',  // updown.io - Los Angeles, US
+        '104.238.136.194',        // updown.io - Miami, US
+        '2001:19f0:9002:11a::1',  // updown.io - Miami, US
+        '91.121.222.175',         // updown.io - Roubaix, France
+        '2001:41d0:2:85af::1',    // updown.io - Roubaix, France
+        '45.32.107.181',          // updown.io - Singapore
+        '2001:19f0:4400:402e::1', // updown.io - Singapore
+        '45.63.29.207',           // updown.io - Sydney, Australia
+        '2001:19f0:5801:1d8::1',  // updown.io - Sydney, Australia
+        '45.76.104.117',          // updown.io - Tokyo, Japan
+        '2001:19f0:7001:45a::1',  // updown.io - Tokyo, Japan
+        '172.105.96.222',         // updown.io - Toronto, Canada
+        '2600:3c04:e001:37f::1',  // updown.io - Toronto, Canada
+        '81.103.25.79',           // RP home - always allow
     ];
     if (in_array($ip, $whitelistedIPs)) {
         return 1;
