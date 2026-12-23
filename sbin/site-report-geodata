@@ -14,11 +14,14 @@
 #
 # Key      : /etc/geoip-update.env (MAXMIND_LICENSE_KEY, root 600) - never printed
 # Output   : /var/lib/site-visitor-report/geo/  (root 755, files 644)
-# Schedule : /etc/cron.d/site-visitor-report (weekly)
+# Schedule : /etc/cron.d/site-report-geodata (weekly, Wednesdays 03:47 UTC)
 # Log      : /var/log/site-visitor-report.log
 #
 # Each file is replaced only after it downloads, verifies and opens; a failure keeps
-# the previous copy, and the report shows the age of what it used.
+# the previous copy, and the report shows the age of what it used. The swap is a rename
+# in the same folder, so there is never a moment without a database; if the new copy
+# cannot even be written (disk full), that is logged as an ERROR, exit 1, and the
+# half-written file is removed (ROP-430, 23 Dec 2026).
 #
 set -uo pipefail
 
@@ -37,6 +40,16 @@ install -d -o root -g root -m 755 "$DEST"
 WORK="$(mktemp -d /tmp/site-geodata.XXXXXX)" || { log "ERROR mktemp failed"; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 rc=0
+
+# put SRC NAME: copy SRC to $DEST/NAME atomically (write .NAME.new, then rename over NAME).
+# On failure the previous NAME is untouched and the half-written .new is removed.
+put() {
+    if install -o root -g root -m 644 "$1" "$DEST/.$2.new" && mv -f "$DEST/.$2.new" "$DEST/$2"; then
+        return 0
+    fi
+    rm -f "$DEST/.$2.new"
+    return 1
+}
 
 if [ -z "$KEY" ]; then
     log "ERROR MAXMIND_LICENSE_KEY not set in $ENV_FILE; keeping the current databases"
@@ -60,16 +73,21 @@ else
             "$mmdb" >/dev/null 2>&1; then
             log "ERROR $ED: database will not open; keeping the current copy"; rc=1; continue
         fi
-        install -o root -g root -m 644 "$mmdb" "$DEST/.$ED.mmdb.new" && mv -f "$DEST/.$ED.mmdb.new" "$DEST/$ED.mmdb"
-        log "$ED installed"
+        if put "$mmdb" "$ED.mmdb"; then
+            log "$ED installed"
+        else
+            log "ERROR $ED: could not write the new copy into $DEST (disk full?); keeping the current copy"; rc=1
+        fi
     done
 fi
 
 if curl -fsSL --max-time 120 "$APPLE_URL" -o "$WORK/apple.csv" \
    && [ "$(grep -c ',' "$WORK/apple.csv")" -gt 1000 ]; then
-    install -o root -g root -m 644 "$WORK/apple.csv" "$DEST/.apple-private-relay.csv.new" \
-        && mv -f "$DEST/.apple-private-relay.csv.new" "$DEST/apple-private-relay.csv"
-    log "Apple Private Relay ranges installed ($(wc -l < "$DEST/apple-private-relay.csv") lines)"
+    if put "$WORK/apple.csv" apple-private-relay.csv; then
+        log "Apple Private Relay ranges installed ($(wc -l < "$DEST/apple-private-relay.csv") lines)"
+    else
+        log "ERROR Apple Private Relay: could not write the new copy into $DEST (disk full?); keeping the current copy"; rc=1
+    fi
 else
     log "ERROR Apple Private Relay download failed or too short; keeping the current copy"; rc=1
 fi
