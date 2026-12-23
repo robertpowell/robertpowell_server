@@ -9,6 +9,7 @@ Every reported sending address falls into exactly one kind:
   forwarded     not ours, but the mail still carried our valid signature: genuine mail passed on
   former        a server we used to send from, during the time it was ours
   former_late   that same server, sending after we retired it
+  testing       our own test mail, listed by hand in config.json "explained" (domain, addresses, dates)
   forwarder     a known forwarding service passing on mail of ours that was not signed
   filter        a recipient's own mail-security filter that re-sent our mail and broke the signature
   forger        everything else: someone sending as our domain
@@ -18,7 +19,7 @@ from datetime import datetime, timezone
 
 AUTH = "/etc/reports-mailbox/authorised.json"       # written daily by spf-snapshot.py
 NOTES = "/etc/reports-mailbox/sender-notes.json"    # written by sender-watch.py: server names, drafts
-OWN_FAILED = ("former", "former_late", "forwarder", "filter")
+OWN_FAILED = ("former", "former_late", "forwarder", "filter", "testing")
 
 
 def load_json(path, default):
@@ -61,6 +62,9 @@ class Sorter:
         for f in conf.get("former_servers", []):
             until = int(datetime.strptime(f["until"], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) if f.get("until") else None
             self.former[f["ip"]] = (f.get("label", "former server"), until)
+        day = lambda v: int(datetime.strptime(v, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
+        self.explained = [(e["domain"], set(e["ips"]), day(e["from"]), day(e["until"]), e["label"])
+                          for e in conf.get("explained", [])]
         self.relays = [(r["suffix"].lower(), r["kind"], r["label"]) for r in conf.get("relays", [])]
 
     def name(self, ip):
@@ -70,6 +74,9 @@ class Sorter:
         """-> (kind, label). label is a short description for the dashboard, '' if none."""
         if self.auth is None or is_ours(self.auth, domain, ip):
             return "ours", ""
+        for d, ips, start, end, label in self.explained:
+            if domain == d and ip in ips and start <= when < end:
+                return "testing", label
         if ip in self.former:
             label, until = self.former[ip]
             if until is None or when < until:

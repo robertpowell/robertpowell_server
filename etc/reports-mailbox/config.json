@@ -202,5 +202,17 @@
     "min_days": 2,
     "window_days": 14,
     "alert_within_days": 7
-  }
+  },
+  "explained": [
+    {
+      "domain": "reports.robertpowell.co",
+      "ips": [
+        "103.168.172.195",
+        "103.168.172.198"
+      ],
+      "from": "2026-12-15",
+      "until": "2026-12-17",
+      "label": "our own testing while the mailbox was being built (marked by RP 23 Dec)"
+    }
+  ]
 }

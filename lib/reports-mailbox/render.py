@@ -634,7 +634,7 @@ def main():
             '<div class="section-title" id="own-failed">Our own mail that failed the checks, last 30 days</div>',
             table(["Domain", "Sending address", "What it is", "Network", "Messages#", "Receiver did", "Reported by", "First sent", "Last sent"],
                   own_failed, "None of our own mail failed the checks."),
-            '<p class="note">Not forgery: mail of ours that went through a forwarding service unsigned, was re-sent by a '
+            '<p class="note">Not forgery: our own test mail, mail of ours that went through a forwarding service unsigned, was re-sent by a '
             'recipient\'s mail filter that broke the signature, or came from a server we used to send from. '
             'Worth a look when it is delivered mail that matters. %d shown of %d.</p>' % (len(own_failed), own_n),
             '<div class="section-title">Genuine mail passed on by other servers, last 30 days</div>',
