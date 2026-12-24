@@ -66,6 +66,9 @@ a.seen{display:inline-block;margin-top:4px;color:var(--warn);text-decoration:und
 .chart text{fill:var(--muted);font-size:12px;font-family:inherit}
 .chart text.val{fill:var(--fg);font-size:12px}
 .chart line{stroke:var(--line);stroke-width:1}
+.chart line.grid{stroke-dasharray:3 4}
+.chart .bar.now{opacity:.45}
+.note a{color:var(--accent)}
 .note{color:var(--muted);font-size:13px;margin:8px 2px 0}
 footer{color:var(--muted);font-size:12px;margin:36px 0 10px;padding-top:14px;border-top:1px solid var(--line)}
 @media (max-width:640px){body{padding:12px}th,td{padding:8px 9px}.tile .value{font-size:26px}}
@@ -210,6 +213,104 @@ def bar_chart(points):
             out.append('<text x="%.1f" y="%d" text-anchor="middle">%s</text>' % (cx, base + 34, e(label.split()[1])))
     out.append("</svg>")
     return Safe('<div class="card chart">' + "".join(out) + "</div>")
+
+
+def trend(q, sorter, now):
+    """Forged messages over time for the main page: a bar a week for 52 weeks, and each recent
+    period set against the one before it. Same sorting as everywhere else (senders.py)."""
+    from datetime import timedelta
+    today = datetime.fromtimestamp(now, UK).date()
+    this_week = today - timedelta(days=today.weekday())
+    weeks = [this_week - timedelta(weeks=i) for i in range(51, -1, -1)]
+    per_week = {w: 0 for w in weeks}
+    spans = [("Last 7 days", 7), ("Last 30 days", 30), ("Last 90 days", 90)]
+    cur = {n: [0, set()] for _, n in spans}
+    prev = {n: [0, set()] for _, n in spans}
+    first = None
+    for dom_, ip, n, dk, t0, t1 in q(
+            "SELECT r.domain, w.source_ip, coalesce(w.count,0), coalesce(w.dkim,''), r.date_begin, r.date_end "
+            "FROM dmarc_rows w JOIN dmarc_reports r ON r.id=w.report"):
+        first = t0 if first is None else min(first, t0)
+        if sorter.kind(dom_, ip, dk == "pass", t0)[0] != "forger":
+            continue
+        d = datetime.fromtimestamp(t0, UK).date()
+        w = d - timedelta(days=d.weekday())
+        if w in per_week:
+            per_week[w] += n
+        for _, days in spans:
+            box = cur if t1 > now - days * 86400 else prev if t1 > now - 2 * days * 86400 else None
+            if box is not None:
+                box[days][0] += n
+                box[days][1].add(ip)
+    rows = []
+    for name, days in spans:
+        a, b = cur[days][0], prev[days][0]
+        if first is None or first > now - 2 * days * 86400:
+            change = pill("info", "No earlier records to compare")
+        elif a == b:
+            change = pill("good", "None in either") if not a else pill("info", "No change")
+        elif a < b:
+            change = pill("good", "Down %d%%" % round(100 * (b - a) / b))
+        else:
+            change = pill("warn", "Up %d%%" % round(100 * (a - b) / b) if b else "Up from none")
+        rows.append((name, a, len(cur[days][1]), "the %d days before" % days, b, len(prev[days][1]), change))
+    total = sum(per_week.values())
+    peak = max(weeks, key=lambda w: per_week[w])
+    quiet = 0                        # whole weeks in a row with nothing forged, counting back from last week
+    for w in reversed(weeks[:-1]):
+        if per_week[w]:
+            break
+        quiet += 1
+
+    # ---- the chart: inline SVG, no scripts, no inline styles
+    W, H, left, top, base = 720, 240, 50, 22, 190
+    top_v = max(per_week.values()) or 1
+    mag = 10 ** (len(str(top_v)) - 1)
+    ceil_v = next(m * mag for m in (1, 2, 3, 4, 5, 6, 8, 10) if m * mag >= top_v)
+    step = (W - left - 10) / len(weeks)
+    bw = step * 0.7
+    out = ['<svg viewBox="0 0 %d %d" role="img" aria-label="Forged messages by week, last 52 weeks">' % (W, H)]
+    for frac in (0.5, 1):
+        y = base - (base - top) * frac
+        out.append('<line class="grid" x1="%d" y1="%.1f" x2="%d" y2="%.1f"/>' % (left, y, W - 10, y))
+        out.append('<text x="%d" y="%.1f" text-anchor="end">%s</text>' % (left - 6, y + 4, "{:,}".format(int(ceil_v * frac))))
+    out.append('<text x="%d" y="%d" text-anchor="end">0</text>' % (left - 6, base + 4))
+    out.append('<line x1="%d" y1="%d" x2="%d" y2="%d"/>' % (left, base, W - 10, base))
+    labelled = sorted(weeks, key=lambda w: -per_week[w])[:3]
+    for i, w in enumerate(weeks):
+        v = per_week[w]
+        cx = left + step * (i + 0.5)
+        h = 2 if not v else max(4, (base - top) * v / ceil_v)
+        cls = "bar" + ("" if v else " zero") + (" now" if w == this_week else "")
+        out.append('<rect class="%s" x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="2"><title>Week of %s: %s messages%s</title></rect>'
+                   % (cls, cx - bw / 2, base - h, bw, h, w.strftime("%-d %b %Y"), "{:,}".format(v),
+                      " (week not finished)" if w == this_week else ""))
+        if v and w in labelled and v >= ceil_v * 0.04:
+            out.append('<text class="val" x="%.1f" y="%.1f" text-anchor="middle">%s</text>' % (cx, base - h - 5, "{:,}".format(v)))
+        if w.day <= 7:               # the first week that starts in a month carries the month's name
+            out.append('<text x="%.1f" y="%d" text-anchor="middle">%s</text>' % (cx, base + 18, w.strftime("%b")))
+            if w.month == 1 or w == next(x for x in weeks if x.day <= 7):
+                out.append('<text x="%.1f" y="%d" text-anchor="middle">%s</text>' % (cx, base + 34, w.strftime("%Y")))
+    out.append("</svg>")
+    chart = '<div class="card chart">' + "".join(out) + "</div>"
+    if not total:
+        summary = "No forged mail has been reported in the last 52 weeks."
+    else:
+        summary = "%s forged messages reported in the last 52 weeks; the worst week began %s (%s). " % (
+            "{:,}".format(total), peak.strftime("%-d %b %Y"), "{:,}".format(per_week[peak]))
+        summary += ("Nothing forged in the last %d full weeks." % quiet if quiet > 1 else
+                    "Nothing forged last week." if quiet == 1 else
+                    "Last week: %s." % "{:,}".format(per_week[weeks[-2]]))
+        summary += " This week so far: %s." % "{:,}".format(per_week[this_week])
+    return "".join([
+        '<div class="section-title" id="trend">Forged messages: the trend, week by week for a year</div>', chart,
+        '<p class="note">%s</p>' % e(summary),
+        table(["Period", "Forged messages#", "Forging servers#", "Compared with", "Forged messages then#", "Forging servers then#", "Change"], rows, ""),
+        '<p class="note">One bar is one week, Monday to Sunday, counted by the day the mail was sent; the faint last bar is '
+        'the week still in progress. A week with nothing forged shows as a grey dash; a very small week next to a very large '
+        'one is drawn just tall enough to see, so hold the pointer over a bar for its exact figure. Receivers report a day '
+        'behind, so the newest day or two can still rise. "Forged" means the same as in the table below. Month by month, '
+        'with networks and countries, is on the <a href="/history.html">History</a> page.</p>'])
 
 
 def history(q, sorter, geo, conf, now):
@@ -635,6 +736,7 @@ def main():
         "ORDER BY id DESC LIMIT 30")]
     last_msg = q("SELECT max(received) FROM messages")[0][0]
     history_page = history(q, sorter, geo, conf, now)
+    trend_block = trend(q, sorter, now)
     db.close()
 
     page = ['<!doctype html><html lang="en-GB"><head><meta charset="utf-8">'
@@ -657,6 +759,7 @@ def main():
             '<div class="section-title">DMARC reports by domain, last 30 days</div>',
             table(["Domain", "Reports#", "Messages#", "Passed#", "Result", "Last failure", "Reported by"], dmarc_dom,
                   "No DMARC reports have been received yet. The first are due within a day of a domain's report address being pointed here."),
+            trend_block,
             '<div class="section-title" id="forging">Forging servers: sent as one of our domains, last 30 days</div>',
             table(["Domain used", "Sending address", "Server name", "Network", "Messages#", "Receiver did", "Reported by", "First sent", "Last sent", "Status"],
                   not_ours, "No server forged any of our domains."),
