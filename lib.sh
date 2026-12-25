@@ -13,13 +13,15 @@ parse_manifest() {
 excl_args() {  # comma list -> rsync --exclude args; the global ignore list always applies
     local out=() e spec=$1 only=0
     case $spec in only:*) only=1; spec=${spec#only:};; esac
+    # The never-in-git list comes FIRST: rsync takes the first match, so an "only:" folder/* line
+    # must not be able to let a backup, key or .env file in (25 Dec 2026).
+    for e in "*.db" "*.jsonl" "secret" "nonces/" "ratelimit.json" "blog.env" ".restic*" "*.pem" "*.key" "*.private" "secrets*" "*.log" ".htpasswd" "*.sqlite*" "*.env" "*.bak*" "*.dpkg-*" "*.ucf-*" "*.save" "*.old" "*~" ".DS_Store"; do
+        out+=(--exclude="$e")
+    done
     IFS=',' read -ra items <<<"$spec"
     for e in "${items[@]}"; do
         [ -z "$e" ] && continue
         if [ $only = 1 ]; then out+=(--include="$e"); else out+=(--exclude="$e"); fi
-    done
-    for e in "*.db" "*.jsonl" "secret" "nonces/" "ratelimit.json" "blog.env" ".restic*" "*.pem" "*.key" "*.private" "*.bak*" "*~" ".DS_Store"; do
-        out+=(--exclude="$e")
     done
     [ $only = 1 ] && out+=(--exclude="*")
     printf '%s\n' "${out[@]}"
