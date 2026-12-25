@@ -1,0 +1,24 @@
+#!/bin/bash
+# Brings .net's copy of the NDA tests (/opt/nda-tests/nda-tests, run daily at 05:00 by root's crontab)
+# up to date with GitHub. Used by commit-alert (/etc/commit-alert.json "deploy"), or by hand. 25 Dec 2026.
+#   nda-tests-update --check   say what is waiting and whether it can be taken; changes nothing in the copy
+#   nda-tests-update           take it (straight update only: never merges, never overwrites local changes)
+# commit-alert offers its button only on a line "green ...: YES".
+set -u
+export HOME=/root
+D=${NDA_TESTS_DIR:-/opt/nda-tests/nda-tests}
+[ $# -eq 0 ] || [ "$*" = --check ] || { echo "usage: $0 [--check]" >&2; exit 2; }
+g() { git -C "$D" "$@"; }
+no() { echo "green to update: NO"; echo "REFUSED: $1"; exit 1; }
+g fetch --quiet origin main || no "GitHub could not be reached"
+h=$(g rev-parse HEAD) && t=$(g rev-parse origin/main) || no "cannot read $D"
+[ "$h" = "$t" ] && { echo "already at GitHub's ${t:0:7} - nothing to update"; exit 0; }
+echo "${h:0:7} -> ${t:0:7}:"; g log --format='  %h %s' "$h..$t"
+[ "$(g rev-parse --abbrev-ref HEAD)" = main ] || no "the copy is not on main"
+[ -z "$(g status --porcelain)" ] || no "the copy has local changes"
+g merge-base --is-ancestor "$h" "$t" || no "the copy has commits GitHub does not"
+pgrep -f "$D/external-tests/daily_tests.sh" >/dev/null && no "the daily tests are running, try again in a few minutes"
+echo "green to update (no local changes, straight update, tests not running): YES"
+[ $# -eq 1 ] && exit 0
+g merge --quiet --ff-only "$t" && [ "$(g rev-parse HEAD)" = "$t" ] || { echo "UPDATE FAILED"; exit 1; }
+echo "OK, now at ${t:0:7}"

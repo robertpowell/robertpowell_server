@@ -14,9 +14,10 @@ const CA_STATE = '/var/lib/commit-alert';
 
 // Styles live in commit.css, never in the page: ropo.uk's vhost sends "style-src 'self'" and
 // inline styles are dropped there (the page rendered bare, 3 Dec 2026).
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-// Optional per-box look: theme.php beside this file returns ['css' => [extra sheets], 'logo' => '/img/x.jpg'].
+// Optional per-box look: theme.php beside this file returns ['css' => [extra sheets], 'logo' => '/img/x.jpg',
+// 'fonts' => true if those sheets load the site's own fonts]. Without 'fonts' the policy allows none.
 $theme = is_file(__DIR__ . '/theme.php') ? (array)(include __DIR__ . '/theme.php') : [];
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; " . (!empty($theme['fonts']) ? "font-src 'self'; " : '') . "form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: no-referrer');
 header('Cache-Control: no-store');
@@ -96,7 +97,7 @@ $allGreen = $deploys && !in_array(false, array_map(fn($d) => !empty($d['green'])
 <main>
 <?php if ($done && ($result['action'] ?? '') === 'deploy'): ?>
   <?php if ($result['ok']): ?>
-    <div class="box <?= empty($result['warning']) ? 'ok' : 'wait' ?>"><strong>Deployed: <?= h($result['head']) ?></strong><br><?= empty($result['warning']) ? 'Prod and GitHub now match.' : 'Prod and GitHub match, but the deploy reported a warning: see the output.' ?></div>
+    <div class="box <?= empty($result['warning']) ? 'ok' : 'wait' ?>"><strong>Deployed: <?= h($result['head']) ?></strong><br><?= empty($result['warning']) ? 'The box and GitHub now match.' : 'The box and GitHub match, but the deploy reported a warning: see the output.' ?></div>
   <?php else: ?>
     <div class="box bad"><strong>Nothing was deployed, or the deploy did not complete.</strong><?php if (!empty($result['left'])): ?><br>Still out of sync: <?= h($result['left']) ?><?php endif; ?></div>
   <?php endif; ?>
@@ -132,7 +133,7 @@ $allGreen = $deploys && !in_array(false, array_map(fn($d) => !empty($d['green'])
     <input type="text" name="code" inputmode="numeric" pattern="\d{4,12}" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" required>
     <button type="submit">Deploy to <?= h(implode(', ', array_map(fn($d) => (string)($d['name'] ?? ''), $deploys))) ?></button>
   </form>
-  <p><small>Deploys exactly <?= h(implode(', ', array_map(fn($d) => substr((string)($d['target'] ?? ''), 0, 7), $deploys))) ?>. If GitHub moves on before you press, nothing is deployed and a new link is sent. The deploy checks for a green test run again itself.<?= $commitWork ? ' This link works once: after one button, a new link comes for whatever is left.' : '' ?></small></p>
+  <p><small>Deploys exactly <?= h(implode(', ', array_map(fn($d) => substr((string)($d['target'] ?? ''), 0, 7), $deploys))) ?>. If GitHub moves on before you press, nothing is deployed and a new link is sent. The deploy runs its own checks again first.<?= $commitWork ? ' This link works once: after one button, a new link comes for whatever is left.' : '' ?></small></p>
 <?php endif; ?>
 <?php if ($commitWork || !$deploys): ?>
   <form method="post" action="/commit/">

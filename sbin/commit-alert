@@ -26,8 +26,16 @@ Settings: /etc/commit-alert.json. Two kinds of box:
                     reports changed TRACKED files and unpushed commits; the button runs
                     `git add -u`, commit and push in each. Never pulls, never adds new files.
 
+Optional, "repos" mode only (ROP-433, 25 Dec 2026):
+  "mirrors": [["server config", "/srv/ropo-server", "server"]]
+                    checkouts that mirror live files, watched beside the repos: their pull-live.sh runs
+                    first, new files count, and the button commits everything (`git add -A`).
+  "untracked": true brand new files in the repos also alert. The button never adds those (a stray
+                    file could hold a secret): it says so, and they are added or ignored by hand.
+
 Deploy (ROP-400, 14 Dec 2026, RoPo: "I want to be able to deploy from the page if we are green
-to do so"). Optional, "repos" mode only:
+to do so"). Optional. In "mirror" mode only the checkouts named here are watched, and only for being
+behind (25 Dec 2026: .net's copy of the NDA tests, updated by its own nda-tests-update):
   "deploy": {"NDA prod": {"check": ["/usr/local/sbin/nda-deploy-prod", "--check"],
                           "run":   ["/usr/local/sbin/nda-deploy-prod"]}}
 A checkout named here is deployed, not committed to: when it is BEHIND GitHub, that is work
@@ -55,6 +63,8 @@ CONF = json.load(open("/etc/commit-alert.json"))
 MODE = CONF["mode"]
 REPO = CONF.get("mirror_repo", "")
 REPOS = CONF.get("repos", [])          # [[name, path, branch], ...]
+MIRRORS = CONF.get("mirrors", [])      # [[name, path, branch], ...] beside REPOS (ROP-433)
+UNTRACKED = bool(CONF.get("untracked"))
 DEPLOY = CONF.get("deploy", {})        # {repo name: {"check": [...], "run": [...]}} (ROP-400)
 DEPLOY_TIMEOUT = 900                   # nda-deploy-prod ends with a real PDF check (up to 600 s)
 STATE = "/var/lib/commit-alert"
@@ -124,16 +134,38 @@ def state():
         _, dirty = sh(g + ["status", "--porcelain", "--untracked-files=all"])
         _, ahead = sh(g + ["rev-list", "--count", "origin/main..main"])
         _, behind = sh(g + ["rev-list", "--count", "main..origin/main"])
-        return {"dirty": [ln.strip() for ln in dirty.splitlines() if ln.strip()],
-                "ahead": int(ahead) if ahead.isdigit() else 0,
-                "behind": int(behind) if behind.isdigit() else 0, "per": [], "deploy": []}
+        st = {"dirty": [ln.strip() for ln in dirty.splitlines() if ln.strip()],
+              "ahead": int(ahead) if ahead.isdigit() else 0,
+              "behind": int(behind) if behind.isdigit() else 0, "per": [], "deploy": []}
+        for name, path, branch in REPOS:        # read-only copies that must not fall behind GitHub
+            if name not in DEPLOY:
+                continue
+            if not os.path.isdir(path + "/.git"):
+                log(f"no checkout at {path} ({name})")
+                st["dirty"].append(f"{name}: checkout not found at {path}")
+                continue
+            sh(["git", "-C", path, "fetch", "--quiet", "origin", branch], 30)
+            _, late = sh(["git", "-C", path, "rev-list", "--count", f"HEAD..origin/{branch}"])
+            if late.isdigit() and int(late):
+                st["deploy"].append(deploy_state(name, path, branch, int(late)))
+        return st
     st = {"dirty": [], "ahead": 0, "behind": 0, "per": [], "deploy": []}
-    for name, path, branch in REPOS:
+    for name, path, branch, mirror in [(*r, False) for r in REPOS] + [(*m, True) for m in MIRRORS]:
         g = ["git", "-C", path]
-        if not os.path.isdir(path + "/.git"):
+        # A path may also be the git folder itself, kept outside a web folder with core.worktree
+        # pointing back at it (ROP-434): root never trusts a .git the web user could replace.
+        if not (os.path.isdir(path + "/.git") or os.path.isfile(path + "/HEAD")):
+            log(f"no checkout at {path} ({name})")
+            st["dirty"].append(f"{name}: checkout not found at {path}")
             continue
+        if mirror:                      # live -> checkout; touches nothing live
+            rc, out = sh(["bash", path + "/pull-live.sh"], 120)
+            if rc:
+                log(f"PULL-LIVE FAILED for {name}: " + out.replace("\n", " | ")[-300:])
+                st["dirty"].append(f"{name}: could not read the live files (pull-live.sh failed, see commit-alert.log)")
         sh(g + ["fetch", "--quiet", "origin", branch], 30)     # updates origin/<branch> only
-        _, dirty = sh(g + ["status", "--porcelain", "--untracked-files=no"])
+        _, dirty = sh(g + ["status", "--porcelain",
+                           "--untracked-files=" + ("all" if mirror or UNTRACKED else "no")])
         dirty = [ln.strip() for ln in dirty.splitlines() if ln.strip()]
         _, ahead = sh(g + ["rev-list", "--count", f"origin/{branch}..HEAD"])
         _, behind = sh(g + ["rev-list", "--count", f"HEAD..origin/{branch}"])
@@ -144,8 +176,9 @@ def state():
             st["deploy"].append(deploy_state(name, path, branch, behind))
         else:
             st["behind"] += behind
-        st["per"].append({"name": name, "path": path, "branch": branch,
-                          "dirty": len(dirty), "ahead": ahead})
+        new = 0 if mirror else sum(ln.startswith("??") for ln in dirty)    # the button leaves these
+        st["per"].append({"name": name, "path": path, "branch": branch, "mirror": mirror,
+                          "dirty": len(dirty) - new, "new": new, "ahead": ahead})
     return st
 
 
@@ -177,12 +210,15 @@ def commit(msg):
         return rc, out
     worst, lines = 0, []
     for r in state()["per"]:
+        if r["new"]:
+            lines.append(f"{r['name']}: {r['new']} new file{'s' if r['new'] != 1 else ''} NOT added: "
+                         "add or ignore by hand")
         if not (r["dirty"] or r["ahead"]):
             continue
         g = ["git", "-C", r["path"]]
         rc = 0
         if r["dirty"]:
-            sh(g + ["add", "-u"])
+            sh(g + ["add", "-A" if r["mirror"] else "-u"])
             rc, out = sh(g + ["commit", "--quiet", "-m", msg])
             lines.append(f"{r['name']}: " + ("committed " + sh(g + ["rev-parse", "--short", "HEAD"])[1]
                                               if rc == 0 else "COMMIT FAILED: " + out))
@@ -239,14 +275,16 @@ def fingerprint(st):
     h = hashlib.sha256(json.dumps([st["dirty"], st["ahead"]]).encode())
     for d in st.get("deploy", []):       # ROP-400: a new commit waiting, or it turning green, is news
         h.update(f"deploy {d['name']} {d['target']} {d['green']}".encode())
-    for path in ([REPO] if MODE == "mirror" else [r["path"] for r in st["per"]]):
+    for path, news in ([(REPO, True)] if MODE == "mirror" else
+                       [(r["path"], r["mirror"] or r["new"]) for r in st["per"]]):
         g = ["git", "-C", path]
         h.update(sh(g + ["diff", "HEAD"])[1].encode())
         h.update(sh(g + ["rev-parse", "HEAD"])[1].encode())
-        if MODE == "mirror":            # new files are not in `git diff`: use size + time
+        if news:                        # new files are not in `git diff`: use size + time
+            top = sh(g + ["rev-parse", "--show-toplevel"])[1]
             for f in sh(g + ["ls-files", "--others", "--exclude-standard"])[1].splitlines():
                 try:
-                    s = os.stat(os.path.join(path, f))
+                    s = os.stat(os.path.join(top, f))
                     h.update(f"{f} {s.st_size} {int(s.st_mtime)}".encode())
                 except OSError:
                     pass
@@ -447,7 +485,7 @@ def run_deploy(job, th):
             remember(fingerprint(after))
     elif ok:
         pushover(f"{HOST}: deployed {targets}" + (" (with a warning)" if rc == 2 else ""),
-                 f"{msg}\n{out[-600:]}\nProd and GitHub now match.")
+                 f"{msg}\n{out[-600:]}\nThe box and GitHub now match.")
     else:
         pushover(f"{HOST}: deploy did NOT complete",
                  (out[-700:] or "no output") + (f"\nStill out of sync: {summary(after)}" if left else ""))

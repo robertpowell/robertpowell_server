@@ -4,5 +4,8 @@
   "pushover_env": "/etc/reboot-manager-pushover.env",
   "mode": "mirror",
   "mirror_repo": "/srv/rp-server",
-  "hourly": true
+  "hourly": true,
+  "repos": [["NDA tests", "/opt/nda-tests/nda-tests", "main"]],
+  "deploy": {"NDA tests": {"check": ["/usr/local/sbin/nda-tests-update", "--check"],
+                           "run":   ["/usr/local/sbin/nda-tests-update"]}}
 }
