@@ -75,6 +75,9 @@ class Sorter:
         # Looked into by hand: shown amber, not red, for mail sent before "until". Anything later is new and red again.
         self.reviewed = [(e["domain"], set(e["ips"]), day(e["until"]), e.get("note", ""))
                          for e in conf.get("reviewed", [])]
+        # Of those, the ones whose cause has been fixed ("fixed": the day of the fix): shown green, not amber.
+        self.fixed = [(e["domain"], set(e["ips"]), day(e["until"]), day(e["fixed"]))
+                      for e in conf.get("reviewed", []) if e.get("fixed")]
         self.relays = [(r["suffix"].lower(), r["kind"], r["label"]) for r in conf.get("relays", [])]
 
     def name(self, ip):
@@ -83,6 +86,10 @@ class Sorter:
     def looked_at(self, domain, ip, when):
         """True if RP has had this address looked into and the mail was sent before the review's cut-off."""
         return any(domain == d and ip in ips and when < until for d, ips, until, _ in self.reviewed)
+
+    def fixed_on(self, domain, ip, when):
+        """The day the cause was fixed, for mail covered by a review marked fixed; None otherwise."""
+        return max((fixed for d, ips, until, fixed in self.fixed if domain == d and ip in ips and when < until), default=None)
 
     def kind(self, domain, ip, dkim_pass, when):
         """-> (kind, label). label is a short description for the dashboard, '' if none."""

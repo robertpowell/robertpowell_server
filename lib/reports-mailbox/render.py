@@ -588,8 +588,9 @@ def main():
         if kind == "ours":
             failed = senders.half_failed(dk, sp)
             if failed and auth is not None:
-                h = half.setdefault((dom_, ip, failed), {"n": 0, "days": set(), "orgs": set(), "first": t0, "last": t1, "open": False})
+                h = half.setdefault((dom_, ip, failed), {"n": 0, "days": set(), "orgs": set(), "first": t0, "last": t1, "open": False, "fixed": set()})
                 h["open"] = h["open"] or not seen
+                h["fixed"].add(sorter.fixed_on(dom_, ip, t0))
                 h["n"] += n or 0
                 h["days"].add(t0 // 86400)
                 h["orgs"].add(org or "?")
@@ -617,11 +618,16 @@ def main():
                   else pill("good", "none failed"), day(lastbad) if lastbad else "", orgs)
                  for d, n, tot, bad, orgs, lastbad in dmarc_dom_raw]
     half_sel = sorted(half.items(), key=lambda x: (-x[1]["last"], -x[1]["n"]))
+    def half_fixed(h):              # every failure in the row is covered by a review marked fixed
+        return not h["open"] and None not in h["fixed"]
     half_rows = [(k[0], k[1], sorter.name(k[1]) or "no name",
-                  pill("bad", k[2] + " failed") if h["open"] else pill("warn", k[2] + " failed, looked at"), h["n"], len(h["days"]),
+                  pill("bad", k[2] + " failed") if h["open"] else
+                  pill("good", "%s failed, fixed %s" % (k[2], datetime.fromtimestamp(max(h["fixed"]), ZoneInfo("UTC")).strftime("%-d %b"))) if half_fixed(h)
+                  else pill("warn", k[2] + " failed, looked at"), h["n"], len(h["days"]),
                   ", ".join(sorted(h["orgs"]))[:60], day(h["first"]), day(h["last"] - 1)) for k, h in half_sel[:40]]
     half_recent = sum(1 for _, h in half_sel if h["last"] > d7 and h["open"])      # still happening: counts toward Needs attention
-    half_seen = sum(1 for _, h in half_sel if h["last"] > d7 and not h["open"])
+    half_seen = sum(1 for _, h in half_sel if h["last"] > d7 and not h["open"] and not half_fixed(h))
+    half_done = sum(1 for _, h in half_sel if h["last"] > d7 and half_fixed(h))
     own_n, own_msgs, own_failed = rows_for("own")
     relayed_n, relayed_msgs, relayed = rows_for("forwarded")
     retired_sending = sum(1 for k in groups if "after it was retired" in k[3])
@@ -689,6 +695,7 @@ def main():
             ['<a class="seen" href="%s">%s</a>' % (href, e(label)) for n, href, label in (
                 (not_ours_seen, "#forging", "%d forging server%s looked at" % (not_ours_seen, "" if not_ours_seen == 1 else "s")),
                 (half_seen, "#half", "%d own-server failure%s looked at" % (half_seen, "" if half_seen == 1 else "s")),
+                (half_done, "#half", "%d own-server failure%s fixed" % (half_done, "" if half_done == 1 else "s")),
             ) if n])),
         tile("Mail, last 24 hours", acc24 + drop24, "%d accepted, %d recorded and dropped" % (acc24, drop24)),
         tile("DMARC, last 7 days", "%d" % dm[0] if dm[0] else "0",
@@ -782,7 +789,7 @@ def main():
             'It still passes DMARC on the other check, so it is delivered and the table above says "none failed", '
             'but it means something we send is wrong: a failed signature usually means the message was altered after signing '
             '(for example over-long lines re-wrapped by the mail server). A new case raises a push alert, and one seen in '
-            'the last 7 days counts toward Needs attention, until it has been looked at (amber). %d shown of %d.</p>' % (len(half_rows), len(half_sel)),
+            'the last 7 days counts toward Needs attention, until it has been looked at (amber) or its cause fixed (green). %d shown of %d.</p>' % (len(half_rows), len(half_sel)),
             '<div class="section-title" id="own-failed">Our own mail that failed the checks, last 30 days</div>',
             table(["Domain", "Sending address", "What it is", "Network", "Messages#", "Receiver did", "Reported by", "First sent", "Last sent"],
                   own_failed, "None of our own mail failed the checks."),

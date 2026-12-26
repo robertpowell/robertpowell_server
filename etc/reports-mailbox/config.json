@@ -239,6 +239,7 @@
     "46.101.0.165"
    ],
    "until": "2026-12-24",
+   "fixed": "2026-12-23",
    "note": "NDA Daily Report lines re-wrapped after signing; fixed and deployed 23 Dec 11:33 UTC (ROP-427); the 09:00 report of 23 Dec still went out broken"
   },
   {
