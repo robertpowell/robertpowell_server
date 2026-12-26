@@ -666,6 +666,9 @@ def main():
     last_rows = [(d_, when(x["dmarc"]) if x["dmarc"] else never, x["by"][:30], day(x["covers"] - 1) if x["covers"] else "",
                   when(x["tls"]) if x["tls"] else never, when(x["cert"]) if x["cert"] else never)
                  for d_, x in sorted(last.items()) if d_ in conf["own_domains"] or x["dmarc"] or x["tls"] or x["cert"]]
+    bad_sig = q("SELECT received, sender_name, from_domain, client, subject FROM messages WHERE received>? AND disposition='accepted' "
+                "AND detail LIKE 'signature bad,%' ORDER BY id DESC LIMIT 40", d30)      # accepted on the server check (process.py)
+    bad_sig7 = sum(1 for x in bad_sig if x[0] > d7)
     attention = half_recent + overdue + quar7 + (1 if not_ours_open else 0) + (1 if tl[1] else 0) + drafts_waiting + retired_sending + cert_bad + odd24
     tiles = [
         tile("Certificates, last 30 days", "{:,}".format(certs["total"]),
@@ -695,6 +698,7 @@ def main():
             ['<a class="seen" href="%s">%s</a>' % (href, e(label)) for n, href, label in (
                 (not_ours_seen, "#forging", "%d forging server%s looked at" % (not_ours_seen, "" if not_ours_seen == 1 else "s")),
                 (half_seen, "#half", "%d own-server failure%s looked at" % (half_seen, "" if half_seen == 1 else "s")),
+                (bad_sig7, "#bad-signature", "%d badly signed report%s accepted" % (bad_sig7, "" if bad_sig7 == 1 else "s")),
                 (half_done, "#half", "%d own-server failure%s fixed" % (half_done, "" if half_done == 1 else "s")),
             ) if n])),
         tile("Mail, last 24 hours", acc24 + drop24, "%d accepted, %d recorded and dropped" % (acc24, drop24)),
@@ -719,14 +723,16 @@ def main():
         "ON r.id=p.report WHERE r.date_end>? GROUP BY 1,2,3,4,6 ORDER BY 5 DESC LIMIT 40", d30)
 
     # ---- mail
-    def disp_pill(d):
+    def disp_pill(d, det=""):
+        if d == "accepted" and (det or "").startswith("signature bad,"):
+            return pill("warn", "Accepted, signature bad")
         if d == "accepted":
             return pill("good", "Accepted")
         if d.startswith("quarantined"):
             return pill("bad", "Quarantined")
         return pill("info", d[0].upper() + d[1:])
     recent = [(when(t), k if k else "(not defined)", fd or "(none)", sn or "", dk or "",
-               disp_pill(dp), (det or sj or "")[:120])
+               disp_pill(dp, det), (det or sj or "")[:120])
               for t, rc, k, fd, sn, dk, dp, det, sj in q(
         "SELECT received, rcpt, kind, from_domain, sender_name, dkim, disposition, detail, subject FROM messages "
         "ORDER BY id DESC LIMIT %d" % LATEST)]
@@ -808,6 +814,14 @@ def main():
     if tls_fail:
         page += ['<div class="section-title" id="tls-failures">TLS failures, last 30 days</div>',
                  table(["Domain", "Failure", "Receiving server", "Sending address", "Sessions#", "Reported by"], tls_fail, "")]
+    if bad_sig:
+        page += ['<div class="section-title" id="bad-signature">Reports accepted with a bad signature, last 30 days</div>',
+                 table(["Arrived", "Sender", "From domain", "Sent from", "Result", "Subject"],
+                       [(when(t), sn or "", fd or "", cl or "", pill("warn", "Signature bad, server confirmed"), (sj or "")[:90])
+                        for t, sn, fd, cl, sj in bad_sig], ""),
+                 '<p class="note">These reports arrived with a broken signature, but came from a server the sender publishes as '
+                 'its own, so they were accepted and their figures are counted on this page. The fault is usually at the '
+                 'sender\'s end. A badly signed report from any other server is refused and listed under Unexpected mail.</p>']
     page += ['<div class="section-title" id="unexpected">Unexpected mail, last 7 days</div>',
              table(["Arrived", "Sent to", "Claimed to be from", "Sent from", "Signature", "What happened", "Subject"], dropped,
                    "Nothing unexpected has arrived."),

@@ -6,7 +6,9 @@ system (see reports-mailbox-process.service). Every message is attacker-controll
   * nothing in a message is ever executed, fetched, or followed;
   * only strict, size-capped parsers touch the content (DMARC aggregate XML, TLS-RPT JSON);
   * mail to an address that is not defined, or from a sender that is not known and
-    DKIM-authenticated, is recorded (headers and size only) and the body is deleted.
+    DKIM-authenticated, is recorded (headers and size only) and the body is deleted;
+  * one exception (RP, 26 Dec 2026): a DMARC or TLS report from a known sender whose signature is
+    BROKEN is accepted, marked "signature bad", if it came from a server that sender publishes.
 """
 import calendar, email, email.policy, email.utils, gzip, hashlib, html, io, ipaddress, json, os, re, sqlite3, sys, time, zipfile, zlib
 
@@ -14,6 +16,7 @@ from defusedxml import ElementTree as DET
 
 BASE = "/var/lib/reports-mailbox"
 CONF = "/etc/reports-mailbox/config.json"
+AUTH = "/etc/reports-mailbox/authorised.json"      # written daily by spf-snapshot.py
 SPOOL_NEW = BASE + "/spool/new"
 DB = BASE + "/reports.db"
 
@@ -164,6 +167,29 @@ def classify_sender(conf, env, msg):
     if any(under(from_domain, d) or under(d, from_domain) for d in passing):
         return NEW_SENDER + from_domain, from_addr, from_domain, summary, passing
     return None, from_addr, from_domain, summary, passing
+
+
+BAD_SIG = "signature bad, sender confirmed by server; "      # render.py looks for this text
+
+
+def confirmed_by_server(conf, env, from_domain):
+    """For a report whose signature is broken: the known sender's name if the message came straight
+    from a server that sender publishes (SPF), and both the From and the envelope sender are that
+    sender's; otherwise None. Uses the saved lists, never the network; no list means no."""
+    env_domain = dom((env.get("sender") or "").rsplit("@", 1)[-1])
+    client = ip(env.get("client"))
+    if not (from_domain and env_domain and client):
+        return None
+    client = ipaddress.ip_address(client)
+    lists = conf.get("sender_servers", {})
+    for org, label in conf["known_senders"].items():
+        if label == "own domain" or not (under(from_domain, org) and under(env_domain, org)):
+            continue
+        for n in lists.get(env_domain, lists.get(org, [])):
+            net = ipaddress.ip_network(n, strict=False)
+            if net.version == client.version and client in net:
+                return label
+    return None
 
 
 # ---------- payload extraction ---------------------------------------------------------------
@@ -478,6 +504,10 @@ def handle(conf, db, name):
                 kind = conf["addresses"][l2]
                 break
     sender, from_addr, from_domain, dkim, passing = classify_sender(conf, env, msg)
+    bad_sig = False
+    if sender is None and kind in ("dmarc", "tlsrpt") and not forwarded and not passing and dkim not in ("none", "local", "import"):
+        sender = confirmed_by_server(conf, env, from_domain)
+        bad_sig = sender is not None
     row = {"received": env["received"], "queue_id": env["queue_id"], "client": text(env["client"], 60),
            "env_from": text(env["sender"], 320), "rcpt": text(env["rcpt"], 320), "kind": kind,
            "from_addr": text(from_addr, 320), "from_domain": from_domain, "dkim": dkim,
@@ -544,6 +574,8 @@ def handle(conf, db, name):
             stored = keep(eml, "store/" + kind, name + ".eml")
             if forwarded:
                 detail = "forwarded by Fastmail; " + detail
+            if bad_sig:
+                detail = BAD_SIG + detail
             db.execute("UPDATE messages SET detail=?, stored=? WHERE id=?", (detail, stored, mid))
         except Reject as e:
             stored = keep(eml, "quarantine", name + ".eml")
@@ -558,6 +590,11 @@ def main():
     with open(CONF) as f:
         conf = json.load(f)
     conf["own_domains"] = [d.lower() for d in conf["own_domains"]]
+    try:
+        with open(AUTH) as f:
+            conf["sender_servers"] = json.load(f).get("report_senders", {})
+    except (OSError, ValueError):
+        conf["sender_servers"] = {}          # no list: badly signed reports are refused, as before
     db = sqlite3.connect(DB, timeout=30)
     db.executescript(SCHEMA)
     db.execute("PRAGMA foreign_keys=ON")
