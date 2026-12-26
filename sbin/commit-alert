@@ -44,6 +44,9 @@ own answer (its "green ...: YES" line), never worked out here; the page shows a 
 only when green. Pressing it deploys only the commit the alert showed: if GitHub has moved on,
 nothing is deployed and a fresh link is sent. The tool checks for a green run again itself and
 refuses without one. Boxes without "deploy" behave exactly as before.
+  "only": ["external-tests"]   beside "check"/"run", "mirror" mode only (26 Dec 2026, RoPo: no alerts
+                    when they are not needed): being behind alerts only when a waiting commit changes
+                    something under these paths. If that cannot be worked out, it alerts.
 
 How the pieces fit: the page (PHP, www-data) can only READ pending.json / result.json and
 WRITE a small request file. It never runs anything. This script (root) does the work, and
@@ -147,6 +150,10 @@ def state():
             sh(["git", "-C", path, "fetch", "--quiet", "origin", branch], 30)
             _, late = sh(["git", "-C", path, "rev-list", "--count", f"HEAD..origin/{branch}"])
             if late.isdigit() and int(late):
+                only = DEPLOY[name].get("only")
+                if only and sh(["git", "-C", path, "diff", "--quiet", "HEAD", f"origin/{branch}", "--", *only])[0] == 0:
+                    log(f"{name}: {late} commit(s) behind GitHub, none changes {', '.join(only)} - no alert needed")
+                    continue
                 st["deploy"].append(deploy_state(name, path, branch, int(late)))
         return st
     st = {"dirty": [], "ahead": 0, "behind": 0, "per": [], "deploy": []}

@@ -7,5 +7,6 @@
   "hourly": true,
   "repos": [["NDA tests", "/opt/nda-tests/nda-tests", "main"]],
   "deploy": {"NDA tests": {"check": ["/usr/local/sbin/nda-tests-update", "--check"],
-                           "run":   ["/usr/local/sbin/nda-tests-update"]}}
+                           "run":   ["/usr/local/sbin/nda-tests-update"],
+                           "only":  ["external-tests"]}}
 }
