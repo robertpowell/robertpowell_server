@@ -1,5 +1,5 @@
 # estate-checks (5 Dec 2026). 3-year retention rule: weekly x 157.
-/var/log/estate-checks-export.log {
+/var/log/estate-checks-export.log /var/log/estate-checks-retry.log {
     weekly
     rotate 157
     compress

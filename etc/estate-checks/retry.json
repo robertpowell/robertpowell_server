@@ -1,0 +1,11 @@
+{
+ "_comment": "Jobs /usr/local/sbin/estate-checks-retry may run again after a failure (ROP-439; this box 27 Dec 2026). Only jobs safe to repeat: see its header. 'command' must equal the live cron line; 'unit' is a systemd service. status local = verdicts from this box's own exporter snapshot. enabled false = no retries.",
+ "enabled": true,
+ "box": "net",
+ "status": "local",
+ "jobs": [
+  {"id": "net-certbot-renew", "unit": "snap.certbot.renew.service", "timeout": 1800},
+  {"id": "net-geoip-nftables", "source": "/etc/cron.d/geoip-nftables-update", "command": "/usr/local/sbin/geoip-nftables-update.sh --apply >> /var/log/geoip-nftables-update.log 2>&1"},
+  {"id": "net-f2b-update-ignoreip", "source": "/etc/cron.d/f2b-update-ignoreip", "command": "/usr/local/sbin/f2b-update-ignoreip >/dev/null 2>&1"}
+ ]
+}

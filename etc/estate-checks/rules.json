@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-18T13:58:47Z",
+ "generated": "2026-12-27T14:40:25Z",
  "box": "net",
  "rules": [
   {
@@ -80,6 +80,13 @@
    "log": "/var/log/f2b-update-ignoreip.log",
    "ok": " ok: \\d+ node",
    "fail": "FAILED"
+  },
+  {
+   "id": "net-estate-checks-retry",
+   "log": "/var/log/estate-checks-retry.log",
+   "ok": "estate-checks-retry ok",
+   "fail": "estate-checks-retry FAILED",
+   "warn": "estate-checks-retry WARNING"
   }
  ]
 }

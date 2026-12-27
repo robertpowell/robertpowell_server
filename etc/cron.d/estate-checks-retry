@@ -1,0 +1,4 @@
+# estate-checks-retry (ROP-439; on this box since 27 Dec 2026): run failed jobs again, so a check
+# goes green when the fault has gone. Only the jobs listed in /etc/estate-checks/retry.json. Sends nothing.
+# Hourly 06:52-23:52 UTC: clear of the night's backup (03:30), NDA tests (05:00) and reboot slot (05:20).
+52 6-23 * * * root /usr/bin/timeout 3500 /usr/local/sbin/estate-checks-retry > /dev/null 2>&1

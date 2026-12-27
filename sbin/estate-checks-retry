@@ -1,0 +1,305 @@
+#!/usr/bin/python3 -I
+"""estate-checks-retry: run a failed job again, so a check goes green when the fault has gone.
+
+RoPo, 27 Dec 2026 (ROP-439): "failures get retried on a schedule and then they are marked as
+green when that happens". Before this a weekly job that failed once stayed red for a week.
+
+WHAT IT DOES, hourly from cron
+  1. Reads the checks page's own verdicts (estate-checks-collect's prod.json), so there is one
+     rule for "failed" and it is not repeated here.
+  2. For each job listed in /etc/estate-checks/retry.json that is failed, or that started and
+     never wrote a result, runs the job's own cron command again.
+  3. Reads the job's log with the exporter's own rules. Fixed = exit 0 AND a good result line.
+  4. Records the tries in /var/lib/estate-checks/retry.json, which the page shows.
+
+It never marks anything green itself. The page goes green because the job really ran and wrote a
+good line; if every try fails the check stays red and says how many tries were made.
+
+HOW OFTEN  HOURLY_TRIES hourly tries, then one a day, MAX_TRIES at most for one failure. The
+  job's next scheduled run starts a new count.
+
+WHAT MAY BE LISTED  Only jobs that are safe to repeat: nothing that sends mail or a push each time,
+  no reboots, nothing that deletes, and nothing whose second run can look good without redoing
+  the part that failed. The command in the list must equal the live cron line, or it is refused.
+  Jobs see ESTATE_RETRY=1, so one that emails on failure can stay quiet on a retry.
+
+OTHER BOXES (27 Dec 2026, RoPo: "every alert / amber status we build should be cleared to green
+  after the problem is resolved"). robertpowell.net and FFC run this same file with, in their
+  retry.json, "box": "net" / "ffc" and "status": "local". FFC cannot reach ropo.uk, so in local
+  mode the verdicts come from the box's own exporter snapshot (/var/lib/estate-checks/
+  snapshot.json): failed = the job's result rule reads "fail", or it ran since its last good line
+  and wrote none. A job with no "ok" rule is refused: a retry of it could never read as fixed.
+  A job may be a systemd service ("unit": "x.service" in place of source/command): failed = its
+  last run did not end in success; the retry is "systemctl start --wait"; fixed = that ends in
+  success. "timeout": seconds, per job, for one that runs longer than JOB_TIMEOUT.
+  With neither key set (ropo.uk) nothing changes.
+
+SENDS nothing. SWITCH: "enabled": false in /etc/estate-checks/retry.json stops all retries.
+
+USAGE
+  estate-checks-retry           the cron run
+  estate-checks-retry --print   say what it would run; run nothing, write nothing
+
+Source: dashboard repo (branch dashboard), estate-checks/. Installed to /usr/local/sbin (ropo.uk).
+"""
+import fcntl
+import importlib.machinery
+import importlib.util
+import os
+import re
+import signal
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+
+sys.dont_write_bytecode = True
+
+CONF = "/etc/estate-checks/retry.json"
+STATUS = "/var/lib/estate-checks-status/prod.json"
+STATE = "/var/lib/estate-checks/retry.json"
+LOCK = "/var/lib/estate-checks/.retry.lock"
+EXPORTER = "/usr/local/sbin/estate-checks-export"
+LOG = "/var/log/estate-checks-retry.log"
+UPTIME = "/proc/uptime"
+BOX = "ropo"                        # "box" in the config overrides (net, ffc)
+SNAPSHOT = "/var/lib/estate-checks/snapshot.json"   # local mode: this box's own exporter snapshot
+LOCAL_STALE = timedelta(hours=2)    # local mode: ran this long ago and no result line since
+CRONTAB_ROOT = "/var/spool/cron/crontabs/root"
+UNIT_OK = re.compile(r"^[A-Za-z0-9@_.-]+\.service$")
+RETRY_STATES = ("failed", "stale-result")
+HOURLY_TRIES = 6
+MAX_TRIES = 12
+DAILY = timedelta(hours=23)
+SETTLE = timedelta(minutes=30)      # leave a scheduled run this long to finish
+STATUS_MAX_AGE = timedelta(minutes=20)
+MIN_UPTIME = 30 * 60                # after a boot let the post-boot checks finish first
+JOB_TIMEOUT = 900
+PATH_ENV = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
+
+def iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse(s):
+    try:
+        return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def log(msg):
+    with open(LOG, "a") as f:
+        f.write("%s %s\n" % (iso(now_utc()), msg))
+
+
+def load_exporter():
+    """The exporter's cron parser and rule reader: one implementation, not a second copy."""
+    loader = importlib.machinery.SourceFileLoader("estate_checks_export", EXPORTER)
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def due(rec, now):
+    """Is another try due? rec = this failure's record, {} for a new one."""
+    tries = int(rec.get("tries") or 0)
+    if tries >= MAX_TRIES:
+        return False
+    last = parse(rec.get("last_at"))
+    return tries < HOURLY_TRIES or last is None or now - last >= DAILY
+
+
+def unit_result(unit):
+    p = subprocess.run(["systemctl", "show", unit, "-p", "Result", "--value"], capture_output=True, text=True, timeout=30)
+    return p.stdout.strip()
+
+
+def local_status(exp, conf, box, now):
+    """Local mode: the same shape as the checks page's data, from this box's own snapshot."""
+    snap = exp.read_json(SNAPSHOT, {})
+    rules = {r.get("id"): r for r in (exp.read_json(exp.RULES, {}) or {}).get("rules", [])}
+    out = []
+    for job in conf.get("jobs", []):
+        rid, state, start = job["id"], "ok", None
+        if job.get("unit"):
+            j = next((x for x in snap.get("jobs", []) if x.get("kind") == "timer" and x.get("service") == job["unit"]), None)
+            if j is None:
+                continue                        # main() then says it is not on the page
+            start = j.get("service_started") or j.get("last_trigger")
+            if j.get("result") not in ("success", "", None):
+                state = "failed"
+        else:
+            j = next((x for x in snap.get("jobs", []) if x.get("kind") == "cron" and x.get("source") == job.get("source")
+                      and x.get("command") == job.get("command")), None)
+            if j is None:
+                continue
+            start = j.get("last_start")
+            if not (rules.get(rid) or {}).get("ok"):
+                state = "no-ok-rule"
+            else:
+                res = (snap.get("results") or {}).get(rid) or {}
+                lt, t0 = parse(res.get("line_time")) or parse(res.get("log_mtime")), parse(start)
+                if res.get("verdict") == "fail":
+                    state = "failed"
+                elif res.get("verdict") in ("ok", "written") and lt and t0 and lt < t0 - timedelta(seconds=120) \
+                        and now - t0 > LOCAL_STALE:
+                    state = "stale-result"
+        out.append({"id": rid, "box": box, "state": state, "last_start": start})
+    return {"generated_at": snap.get("generated_at"), "checks": out}
+
+
+def live_command(exp, job):
+    """The command to run, or None if root's live cron line is no longer the listed one."""
+    if job.get("unit"):
+        return "systemctl start --wait %s" % job["unit"] if UNIT_OK.match(job["unit"]) else None
+    src = job["source"]
+    if src == "crontab:root":               # root's own crontab (FFC), as the exporter names it
+        found = exp.parse_crontab(CRONTAB_ROOT, False, src, [])
+    else:
+        found = exp.parse_crontab(src, True, src, [])
+    for j in found:
+        if j["user"] == "root" and j["command"] == job["command"]:
+            return j["logged"]
+    return None
+
+
+def run_job(command, timeout=JOB_TIMEOUT):
+    """Run it as cron would. -> exit status, or None if it was stopped for taking too long."""
+    env = {"PATH": PATH_ENV, "SHELL": "/bin/sh", "HOME": "/root", "LOGNAME": "root", "USER": "root",
+           "ESTATE_RETRY": "1"}
+    p = subprocess.Popen(["/bin/sh", "-c", command], cwd="/root", env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        return p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGTERM)
+        try:
+            p.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+        return None
+
+
+def verdict_after(exp, rid, started):
+    """The job's own log after a try. A dated result line must be from this try."""
+    res = exp.evaluate_rules([])[0].get(rid) or {}
+    t = parse(res.get("line_time")) or parse(res.get("log_mtime"))
+    if res.get("verdict") == "ok" and (t is None or t < started - timedelta(seconds=2)):
+        return "none"
+    return res.get("verdict") or "none"
+
+
+def main(argv):
+    dry = argv == ["--print"]
+    if argv and not dry:
+        print(__doc__)
+        return 2
+    exp = load_exporter()
+    conf = exp.read_json(CONF, None)
+    if not isinstance(conf, dict):
+        raise RuntimeError("cannot read %s" % CONF)
+    say = print if dry else log
+    if not conf.get("enabled"):
+        say("estate-checks-retry ok: switched off in %s" % CONF)
+        return 0
+    with open(UPTIME) as f:
+        if float(f.read().split()[0]) < MIN_UPTIME:
+            say("estate-checks-retry ok: the box has just started, leaving it to settle")
+            return 0
+    now = now_utc()
+    box = conf.get("box") or BOX
+    local = conf.get("status") == "local"
+    doc = local_status(exp, conf, box, now) if local else exp.read_json(STATUS, {})
+    at = parse(doc.get("generated_at"))
+    if at is None or now - at > STATUS_MAX_AGE:
+        raise RuntimeError("the %s is missing or old (%s), so nothing was retried" % (
+            "exporter snapshot" if local else "checks page data", doc.get("generated_at")))
+    checks = {c["id"]: c for c in doc.get("checks", []) if c.get("box") == box}
+    state = exp.read_json(STATE, {})
+    before = dict(state)
+    failing, fixed, refused, waiting = [], [], [], []
+    for job in conf.get("jobs", []):
+        rid = job["id"]
+        c = checks.get(rid)
+        if c is None:
+            refused.append("%s is not %s" % (rid, "in the exporter snapshot" if local else "on the checks page"))
+            continue
+        if c.get("state") == "no-ok-rule":
+            refused.append("%s has no 'ok' result rule, so a retry could never read as fixed" % rid)
+            continue
+        start = c.get("last_start")
+        rec = state.get(rid) or {}
+        if rec.get("run") != start:             # a new scheduled run: a new count
+            rec = {}
+            state.pop(rid, None)
+        if c.get("state") not in RETRY_STATES:
+            continue
+        t0 = parse(start)
+        if t0 and now - t0 < SETTLE:
+            waiting.append("%s (its scheduled run has only just started)" % rid)
+            continue
+        if not due(rec, now):
+            waiting.append("%s (%d tries so far)" % (rid, rec.get("tries", 0)))
+            continue
+        command = live_command(exp, job)
+        if command is None:
+            refused.append("%s: the listed command is not in %s" % (rid, job["source"]) if not job.get("unit")
+                           else "%s: %r is not a service name" % (rid, job["unit"]))
+            continue
+        if dry:
+            print("would run: %s: %s" % (rid, command))
+            continue
+        n = int(rec.get("tries") or 0) + 1
+        started = now_utc()
+        # Recorded before it runs, so a try that dies with the box still counts.
+        state[rid] = {"run": start, "tries": n, "last_at": iso(started), "result": "running"}
+        exp.write_json(STATE, state)
+        limit = int(job.get("timeout") or JOB_TIMEOUT)
+        rc = run_job(command, limit)
+        if job.get("unit"):
+            v = unit_result(job["unit"])
+            ok = rc == 0 and v == "success"
+        else:
+            v = verdict_after(exp, rid, started)
+            ok = rc == 0 and v == "ok"
+        state[rid]["result"] = "fixed" if ok else "still failing"
+        exp.write_json(STATE, state)
+        note = "%s try %d: %s" % (rid, n, "fixed" if ok else "still failing (%s, log says %s)" % (
+            "stopped after %d s" % limit if rc is None else "exit %d" % rc, v))
+        log(note)
+        (fixed if ok else failing).append(rid)
+    if dry:
+        for x in waiting:
+            print("waiting: " + x)
+        for x in refused:
+            print("REFUSED: " + x)
+        return 0
+    if state != before:
+        exp.write_json(STATE, state)
+    if refused:
+        log("estate-checks-retry WARNING: " + "; ".join(refused))
+    else:
+        log("estate-checks-retry ok: %d fixed, %d still failing, %d waiting" % (len(fixed), len(failing), len(waiting)))
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--print"]:
+        sys.exit(main(["--print"]))
+    try:
+        with open(LOCK, "w") as lk:
+            try:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                log("estate-checks-retry ok: the previous run is still going")
+                sys.exit(0)
+            sys.exit(main(sys.argv[1:]))
+    except Exception as e:      # noqa - one line the checks page can show, then a non-zero exit
+        log("estate-checks-retry FAILED: %s: %s" % (type(e).__name__, str(e)[:300]))
+        raise

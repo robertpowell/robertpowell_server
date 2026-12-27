@@ -1,6 +1,7 @@
 {
   "host": "robertpowell.net",
   "enabled": true,
+  "recheck": true,
   "slot": "05:20",
   "downtime_note": "robertpowell.net and its sites will be unavailable for about 1 minute.",
   "services": ["apache2", "php8.5-fpm", "mysql", "postfix", "opendkim", "fail2ban", "ufw",

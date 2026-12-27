@@ -14,8 +14,12 @@ A port of FFC's ffc-reboot-manager (FFC-20) to ropo.uk and robertpowell.net (RoP
                              checks and sends "rebooted OK" (or what failed). Also reports
                              reboots nobody scheduled. fail2ban gets up to 15 minutes to finish
                              restoring its saved bans before it counts as a problem.
+  reboot-manager recheck     root cron, hourly. Only when the last post-boot check found
+                             problems (and the config has "recheck": true): runs the checks again
+                             and, once all pass, sends "post-boot problems fixed" and logs
+                             "post-boot: N ok, 0 failed", so the checks page goes green (27 Dec 2026).
   reboot-manager check       print the health checks now (no Pushover, no reboot).
-  --dry-run                  on auto/post-boot: print the message instead of sending or rebooting.
+  --dry-run                  on auto/post-boot/recheck: print the message instead of sending or rebooting.
 
 SAFEGUARDS (RoPo's rule: no send/reboot code a cron can run without an OFF-by-default switch
 and RoPo's OK): `auto` reboots only when the config has "enabled": true (RoPo, 21 Nov 2026).
@@ -38,6 +42,7 @@ CONF = "/etc/reboot-manager.json"
 CREDS = "/etc/reboot-manager-pushover.env"
 STATE_DIR = "/var/lib/reboot-manager"
 PENDING = f"{STATE_DIR}/pending.json"
+FAILED = f"{STATE_DIR}/postboot-failed.json"    # what the last post-boot check found wrong (recheck)
 LAST_AUTO = f"{STATE_DIR}/last-auto-reboot"
 REBOOT_FLAG = "/var/run/reboot-required"
 REBOOT_PKGS = "/var/run/reboot-required.pkgs"
@@ -59,6 +64,7 @@ NEEDRESTART_SAFE_DEFAULT = ["networkd-dispatcher.service", "unattended-upgrades.
 
 C = json.load(open(CONF))
 HOST = C["host"]
+RECHECK_ON = bool(C.get("recheck"))   # switch for the hourly recheck and its "fixed" Pushover
 
 
 def now():
@@ -324,8 +330,44 @@ def post_boot(dry=False):
     pushover(title, msg, prio, dry)
     if not dry and pend:
         os.remove(PENDING)
+    if not dry:     # what failed is remembered so the hourly recheck can say when it is fixed
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        if bad:
+            with open(FAILED, "w") as f:
+                json.dump({"at": now().isoformat(), "bad": bad}, f)
+        elif os.path.exists(FAILED):
+            os.remove(FAILED)
     log(f"post-boot: {len(ok)} ok, {len(bad)} failed {bad}")
     return 0
+
+
+def recheck(dry=False):
+    """Hourly (cron). Does nothing unless the last post-boot check found problems. Then it runs
+    the same checks again and, once they all pass, says so: one "fixed" Pushover and a
+    "post-boot: N ok, 0 failed" log line, which turns the checks page green. RoPo, 27 Dec 2026:
+    "every alert / amber status we build should be cleared to green after the problem is resolved"."""
+    try:
+        rec = json.load(open(FAILED))
+    except (OSError, ValueError):
+        return 0
+    if not RECHECK_ON:
+        return 0
+    ok, bad = checks()
+    was = rec.get("bad", [])
+    if not bad:
+        pushover(f"{HOST}: post-boot problems fixed",
+                 "Fixed since the reboot check: " + "; ".join(was) + f"\nAll {len(ok)} checks pass now.", 0, dry)
+        if not dry:
+            os.remove(FAILED)
+        log(f"post-boot: {len(ok)} ok, 0 failed [] - fixed: {was}")
+        return 0
+    if sorted(bad) != sorted(rec.get("now", was)):
+        rec["now"] = bad
+        if not dry:
+            with open(FAILED, "w") as f:
+                json.dump(rec, f)
+        log(f"post-boot recheck: {len(ok)} ok, still {len(bad)} not passing {bad}")
+    return 1
 
 
 def main(argv):
@@ -336,6 +378,8 @@ def main(argv):
         return auto(dry)
     if args == ["post-boot"]:
         return post_boot(dry)
+    if args == ["recheck"]:
+        return recheck(dry)
     if args == ["check"]:
         ok, bad = checks()
         print(f"{len(ok)} passed: {'; '.join(ok)}\n{len(bad)} failed: {'; '.join(bad) or '-'}")
