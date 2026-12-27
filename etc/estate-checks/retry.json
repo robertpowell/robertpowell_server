@@ -6,6 +6,7 @@
  "jobs": [
   {"id": "net-certbot-renew", "unit": "snap.certbot.renew.service", "timeout": 1800},
   {"id": "net-geoip-nftables", "source": "/etc/cron.d/geoip-nftables-update", "command": "/usr/local/sbin/geoip-nftables-update.sh --apply >> /var/log/geoip-nftables-update.log 2>&1"},
-  {"id": "net-f2b-update-ignoreip", "source": "/etc/cron.d/f2b-update-ignoreip", "command": "/usr/local/sbin/f2b-update-ignoreip >/dev/null 2>&1"}
+  {"id": "net-f2b-update-ignoreip", "source": "/etc/cron.d/f2b-update-ignoreip", "command": "/usr/local/sbin/f2b-update-ignoreip >/dev/null 2>&1"},
+  {"id": "net-site-report-geodata", "source": "/etc/cron.d/site-report-geodata", "command": "/usr/local/sbin/site-report-geodata >> /var/log/site-visitor-report.log 2>&1"}
  ]
 }

@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-27T14:40:25Z",
+ "generated": "2026-12-27T15:19:55Z",
  "box": "net",
  "rules": [
   {
@@ -66,6 +66,7 @@
   {
    "id": "net-site-report-geodata",
    "log": "/var/log/site-visitor-report.log",
+   "ok": "geodata: .*installed",
    "fail": "geodata: ERROR"
   },
   {

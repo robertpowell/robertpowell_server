@@ -92,4 +92,8 @@ else
     log "ERROR Apple Private Relay download failed or too short; keeping the current copy"; rc=1
 fi
 
+# Last line = the result: without it "Apple ... installed" above hid a failed MaxMind download
+# from the checks page's good-result rule (ROP-439; same on ropo.uk).
+[ "$rc" -eq 0 ] || log "ERROR finished, but at least one file was not updated"
+
 exit $rc

@@ -21,6 +21,8 @@ WHAT IT COLLECTS (read-only)
   * the result rules in /etc/estate-checks/rules.json: for each rule, whether the job's
     log says ok or failed, and when. Only the VERDICT leaves the box, never the log text:
     FFC holds patient data, and a log line could carry some.
+  * how often estate-checks-retry has run a failed job again (check id, count, time, fixed or
+    not), so the page can say so for every box (ROP-439, 27 Dec 2026)
 
 WHAT IT MUST NOT DO
   * Change anything except its own state, snapshot and log.
@@ -50,12 +52,13 @@ from zoneinfo import ZoneInfo
 
 sys.dont_write_bytecode = True
 
-VERSION = "2026-12-09.3"
+VERSION = "2026-12-27.1"
 STATE_DIR = "/var/lib/estate-checks"
 SNAPSHOT = os.path.join(STATE_DIR, "snapshot.json")
 STATE = os.path.join(STATE_DIR, "starts.json")
 LOCK = os.path.join(STATE_DIR, ".lock")
 RULES = "/etc/estate-checks/rules.json"
+RETRY_STATE = os.path.join(STATE_DIR, "retry.json")      # written by estate-checks-retry
 LOG = "/var/log/estate-checks-export.log"
 NAME_OK = re.compile(r"^[A-Za-z0-9_-]+$")          # cron.d and run-parts both skip other names
 ENV_LINE = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*=")
@@ -569,6 +572,15 @@ def at_jobs(problems):
     return jobs
 
 
+def retries():
+    """estate-checks-retry's record, these four fields only."""
+    d = read_json(RETRY_STATE, {})
+    if not isinstance(d, dict):
+        return {}
+    return {str(k)[:80]: {f: v.get(f) for f in ("run", "tries", "last_at", "result")}
+            for k, v in list(d.items())[:100] if isinstance(v, dict)}
+
+
 def collect(state):
     problems = []
     jobs = cron_jobs(problems)
@@ -597,6 +609,7 @@ def collect(state):
         "jobs": jobs,
         "results": results,
         "rules_file": have_rules,
+        "retries": retries(),
         "certs": certs(problems),
         "problems": problems,
     }

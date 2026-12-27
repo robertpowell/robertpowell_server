@@ -130,7 +130,9 @@ def local_status(exp, conf, box, now):
             j = next((x for x in snap.get("jobs", []) if x.get("kind") == "timer" and x.get("service") == job["unit"]), None)
             if j is None:
                 continue                        # main() then says it is not on the page
-            start = j.get("service_started") or j.get("last_trigger")
+            # The timer's own trigger, not the service's start: a retry starts the service too, and
+            # would look like a new scheduled run, so the count would never reach MAX_TRIES.
+            start = j.get("last_trigger") or j.get("service_started")
             if j.get("result") not in ("success", "", None):
                 state = "failed"
         else:
