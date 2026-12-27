@@ -15,7 +15,11 @@ WHAT COUNTS AS A PROBLEM
   overdue      less than OVERDUE of a certificate's life is left (48 hours of a 6-day one):
                certbot should have renewed it long before. ropo.uk's cert-renewal-check
                grades the same thing from outside; this one still works if ropo.uk is down.
-  certbot      a certbot run ended in failure, or logged a failed renewal.
+  certbot      a certbot run ended in failure, or logged a failed renewal. It stays a problem
+               until a LATER run succeeds and every certificate it named has been renewed
+               since; the log then says "fixed:" and the warning goes (RoPo, 27 Dec 2026:
+               "otherwise you are reporting an issue that has been fixed"). With no later
+               good run it drops out after a day.
   reloads      a certbot run renewed certificates and Apache reloaded more than once during
                it, or the reload hook said it could not reload (ROP-395: one reload per run).
   no-runs      certbot has not run for more than NO_RUN hours (its timer runs twice a day).
@@ -175,6 +179,12 @@ def when(line):
         return None
 
 
+def failed_names(text):
+    """Certificate (lineage) names a certbot failure line names."""
+    return re.findall(r"Failed to renew certificate (\S+)", text) + \
+        re.findall(re.escape(LIVE) + r"/([^/\s]+)/fullchain\.pem \(failure\)", text)
+
+
 def certbot_runs(since):
     """Finished runs of certbot's timer since SINCE: [{start, end, failed, why}]."""
     runs, cur = [], None
@@ -183,12 +193,15 @@ def certbot_runs(since):
         if t is None:
             continue
         if "Starting " + CERTBOT_UNIT in l:
-            cur = {"start": t, "end": None, "failed": False, "why": ""}
+            cur = {"start": t, "end": None, "failed": False, "why": "", "certs": []}
         elif cur is not None:
             if re.search(r"Failed to renew|renewal failure|renewals failed|Failed with result|"
                          r"Main process exited, code=exited, status=[1-9]|Hook .* reported error", l, re.I):
                 cur["failed"] = True
                 cur["why"] = cur["why"] or l.split(": ", 1)[-1][:160]
+                for n in failed_names(l):
+                    if n not in cur["certs"]:
+                        cur["certs"].append(n)
             if "Finished " + CERTBOT_UNIT in l or "Failed to start " + CERTBOT_UNIT in l \
                     or (CERTBOT_UNIT + ": Failed with result") in l:
                 cur["end"] = t
@@ -250,9 +263,12 @@ def check(state, t):
             fails.pop(name)
 
     last_end = datetime.fromisoformat(state["last_run_end"]) if state.get("last_run_end") else None
-    runs = certbot_runs((last_end or t) - (timedelta(seconds=0) if last_end else LOOKBACK) - timedelta(minutes=30))
-    newest = last_end
     run_problems = dict(state.get("run_problems", {}))
+    since = (last_end or t) - (timedelta(seconds=0) if last_end else LOOKBACK)
+    for p in run_problems.values():     # far enough back to see the runs after each held problem
+        since = min(since, datetime.fromisoformat(p["at"]))
+    runs = certbot_runs(since - timedelta(minutes=30))
+    newest = last_end
     for r in runs:
         if last_end and r["end"] <= last_end:
             continue
@@ -271,15 +287,27 @@ def check(state, t):
             bad.append(f"{f['renewed']} certificates renewed but the one reload was not logged")
         if bad:
             run_problems[f"run:{r['start']:%Y%m%dT%H%M}"] = {"text": f"{label}: " + "; ".join(bad),
-                                                           "at": r["end"].isoformat()}
+                                                           "at": r["end"].isoformat(), "certs": r["certs"]}
         elif f["renewed"]:
             notes.append(f"{label}: {f['renewed']} renewed, Apache reloaded once")
-    # a bad run stays a problem for a day (it cannot "clear" by itself), then drops out
+    # A bad run stays a problem until a later run succeeds and the certificates it named have
+    # been renewed since: then it is reported once as fixed. With no later good run it drops
+    # out after a day (the next run's own failure, or "no-runs", takes over).
     for k in list(run_problems):
-        if t - datetime.fromisoformat(run_problems[k]["at"]) > timedelta(hours=24):
+        p = run_problems[k]
+        at = datetime.fromisoformat(p["at"])
+        later = [r for r in runs if r["end"] > at and not r["failed"]]
+        named = p.get("certs") or failed_names(p["text"])
+        stale = [n for n in named if n in certs and ("error" in certs[n] or certs[n]["changed"] <= at)]
+        if later and not stale:
+            run_problems.pop(k)
+            done = [n for n in named if n in certs]
+            notes.append(f"fixed: {p['text']} - the {later[0]['start']:%d %b %H:%M} UTC run succeeded"
+                         + (f", {', '.join(done)} renewed since" if done else ""))
+        elif t - at > timedelta(hours=24):
             run_problems.pop(k)
         else:
-            problems[k] = run_problems[k]["text"]
+            problems[k] = p["text"]
     if newest is None or t - newest > NO_RUN:
         problems["no-runs"] = ("certbot has not run since "
                                + (f"{newest:%d %b %H:%M} UTC" if newest else "before this watcher started"))
@@ -318,7 +346,8 @@ def main(argv):
                         "\n".join(fresh.values()) + "\nSeen by cert-watch on the box.", 1, not send)
     elif old and not problems:
         pushover(f"{HOST}: certificates all clear again",
-                 "Every certificate is renewed and being served. " + summary + ".", 0, not send)
+                 "Every certificate is renewed and being served. " + summary + "."
+                 + "".join("\n" + n for n in notes if n.startswith("fixed: ")), 0, not send)
     if dry:
         return 0
     # a problem whose push did not go is not remembered, so the next run sends it again
