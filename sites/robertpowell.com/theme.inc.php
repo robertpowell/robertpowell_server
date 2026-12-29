@@ -13,6 +13,9 @@ $theme = [
   // Same width as the blog pages: 90% of the window on desktop, full width on phones (25 Nov 2026).
   'measure' => 'max(34rem, 90vw)',
   'stylesheet' => '/contact.css.php',   // CSS as a stylesheet, not inline: CSP without 'unsafe-inline' (4 Dec 2026)
-  'css_extra' => "\n.rpc-mark { border-radius:20px !important; }\n",   // was style="" on the logo; !important = same precedence as inline
+  // .rpc-mark: was style="" on the logo; !important = same precedence as inline.
+  // Sliders: this page is 90% of the window wide, so "Slide to send" and the QR reveal slider stretched to
+  // over 1000 px on a computer. Capped at 20rem (320 px), about their length on a phone (ROP-448, 29 Dec 2026).
+  'css_extra' => "\n.rpc-mark { border-radius:20px !important; }\n.cf .slide, .qrc .rv { max-width:20rem; }\n",
   'footer_links' => [['/', 'Home'], ['/archive/', 'Archive'], ['/privacy.php', 'Privacy']],
 ];
