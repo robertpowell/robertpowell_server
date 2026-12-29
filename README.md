@@ -13,7 +13,7 @@ The nda-tests code lives in its own repository (`ropo.uk`) and is not part of th
 | `sites/robertpowell.net` | `/var/www/html` | PHP site with geo-block and contact form |
 | `sites/highlyconfidential.co.uk` | `/var/www/highlyconfidential.co.uk` | static site, contact + privacy, `lib/` theme |
 | `sites/rpowell.co.uk`, `sites/ultrasecret.net` | `/var/www/<domain>` | static sites with contact + privacy |
-| `sites/new.robertpowell.com` | `/var/www/new.robertpowell.com` | Apache-served files beside the proxied blog |
+| `sites/robertpowell.com` | `/var/www/robertpowell.com` | Apache-served files beside the proxied blog |
 | `sites/mta-sts/<domain>` | `/var/www/mta-sts.<domain>` | MTA-STS policy files |
 | `shared/contact` | `/var/www/shared/contact` | slide-to-send contact form library used by all five sites |
 | `shared/qr` | `/var/www/shared/qr` | composer manifest for the QR library (`vendor/` is not tracked) |
@@ -56,7 +56,7 @@ Making the box match the checkout (after a `git pull`, or on a fresh server):
 3. Create the users `ropoblog` and the data directories listed above; put `blog.env` and the contact `secret` files in place.
 4. `python3 -m venv /opt/ropo-blog/venv && /opt/ropo-blog/venv/bin/pip install -r blog/requirements.txt`
 5. `./deploy.sh --apply`, then `a2ensite` each vhost, `a2enconf no-gzip-contact security-no-indexes`, `systemctl enable --now ropo-blog`.
-6. Certificates with the `certbot` snap (`--apache`, webroot for new.robertpowell.com, dns-cloudflare for robertpowell.com); DKIM keys under `/etc/opendkim/keys`. `/etc/resolv.conf` is a static root-owned file pointing at the DigitalOcean resolvers (systemd-resolved 259 returns an empty MX for the local hostname robertpowell.net); `/etc/systemd/resolved.conf.d/no-etc-hosts.conf` is also kept. Postfix runs as `postfix.service`, MySQL 8.4 with caching_sha2_password everywhere, PHP from the Ubuntu archive (no PPA), sudo-rs + rust-coreutils.
+6. Certificates with the `certbot` snap (`dns-cloudflare` validation for every certificate); DKIM keys under `/etc/opendkim/keys`. `/etc/resolv.conf` is a static root-owned file pointing at the DigitalOcean resolvers (systemd-resolved 259 returns an empty MX for the local hostname robertpowell.net); `/etc/systemd/resolved.conf.d/no-etc-hosts.conf` is also kept. Postfix runs as `postfix.service`, MySQL 8.4 with caching_sha2_password everywhere, PHP from the Ubuntu archive (no PPA), sudo-rs + rust-coreutils.
 7. Restore data from restic if this is a rebuild.
 
 Deployment detail for the contact form and the daily report is in the two guides (Claude artifacts) linked from the memory notes.
