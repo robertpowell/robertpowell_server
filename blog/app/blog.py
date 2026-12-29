@@ -385,7 +385,7 @@ def tag(name):
 
 
 RESERVED = {"p", "admin", "archive", "tag", "static", "media", "feed.xml",
-            "favicon.ico", "robots.txt"}
+            "favicon.ico", "robots.txt", "sitemap.xml"}
 
 
 @app.route("/<slug>/")
@@ -414,6 +414,25 @@ def feed():
     xml = render_template("feed.xml", posts=rows,
                           render=lambda text: render_markdown(text, enrich=False))
     return Response(xml, mimetype="application/rss+xml")
+
+
+@app.route("/sitemap.xml")
+def sitemap():
+    # For search engines: every published page and post, never a draft (RP, 29 Dec 2026, ROP-355).
+    # contact.php and privacy.php are served by Apache beside the blog, so they are listed by hand.
+    rows = db().execute(
+        "SELECT slug, kind, published_at, updated_at FROM posts WHERE status='published' "
+        "ORDER BY kind, published_at DESC, id DESC").fetchall()
+
+    def day(row):
+        d = (row["updated_at"] or row["published_at"] or "")[:10]
+        return d if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) else ""
+
+    newest = max((day(r) for r in rows if r["kind"] == "post"), default="")
+    urls = [("/", newest), ("/archive/", newest), ("/contact.php", ""), ("/privacy.php", "")]
+    for r in rows:
+        urls.append((f"/p/{r['slug']}/" if r["kind"] == "post" else f"/{r['slug']}/", day(r)))
+    return Response(render_template("sitemap.xml", urls=urls), mimetype="application/xml")
 
 
 # ---------------------------------------------------------------- admin
