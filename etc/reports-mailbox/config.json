@@ -249,6 +249,15 @@
    ],
    "until": "2026-11-25",
    "note": "single signature failure 24 Nov, probably a fail2ban ban email; those stopped 2 Dec"
+  },
+  {
+   "domain": "ropo.uk",
+   "ips": [
+    "46.101.0.165"
+   ],
+   "until": "2026-12-30",
+   "fixed": "2026-12-31",
+   "note": "4 ICE card emails of 29 Dec: sender ice@ropo.uk was rewritten to ice@RoPo.uk after signing, so DKIM broke and Amazon refused the copies Fastmail forwarded; ICE_FROM corrected 31 Dec 11:51 UTC (RoPo's OK)"
   }
  ]
 }
