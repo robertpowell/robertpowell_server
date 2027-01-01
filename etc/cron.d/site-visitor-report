@@ -4,3 +4,6 @@
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 0 8 * * * root /usr/local/bin/site-visitor-report.py >> /var/log/visitor-report-all.log 2>&1
+# The month before, all sites in one email: the 1st at 08:15 UTC (ROP-463). Who counts as a visitor, for both
+# emails, is in /usr/local/lib/site-visitor-report (the same three files as on ropo.uk).
+15 8 1 * * root /usr/local/bin/site-visitor-report.py --monthly >> /var/log/site-visitor-report-monthly.log 2>&1

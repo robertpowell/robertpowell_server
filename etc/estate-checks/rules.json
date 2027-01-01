@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-27T15:19:55Z",
+ "generated": "2027-01-01T11:34:04Z",
  "box": "net",
  "rules": [
   {
@@ -14,6 +14,12 @@
    "log": "/var/log/estate-audit.log",
    "ok": "all clear",
    "fail": "problems? on \\d+ domain|Traceback"
+  },
+  {
+   "id": "net-site-visitor-monthly",
+   "log": "/var/log/site-visitor-report-monthly.log",
+   "ok": "1 email\\(s\\) sent",
+   "fail": "Traceback|EMAIL FAILED"
   },
   {
    "id": "net-site-visitor-report",

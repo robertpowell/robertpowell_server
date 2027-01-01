@@ -52,6 +52,7 @@ etc                               | /etc                                        
 etc/estate-checks                 | /etc/estate-checks                             | root:root          | 755 | 640 |
 etc/reports-mailbox               | /etc/reports-mailbox                           | root:reportsmail   | 750 | 640 | authorised.json,sender-notes.json,cert-notes.json
 lib/reports-mailbox               | /usr/local/lib/reports-mailbox                 | root:root          | 755 | 755 | __pycache__/
+lib/site-visitor-report           | /usr/local/lib/site-visitor-report             | root:root          | 755 | 644 | __pycache__/
 etc/restic                        | /etc/restic                                    | root:root          | 755 | 644 |
 etc/postfix                       | /etc/postfix                                   | root:root          | 755 | 644 | *.db,*.proto,dynamicmaps*,makedefs.out,post-install,postfix-files*,postfix-script,sasl/
 etc/opendkim                      | /etc/opendkim                                  | root:root          | 755 | 644 | keys/

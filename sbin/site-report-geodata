@@ -5,6 +5,7 @@
 #   GeoLite2-City  -> city, UK postcode district, lat/lon  (distance from home)
 #   GeoLite2-ASN   -> network name; datacentre networks get the "hosting" badge
 #   Apple iCloud Private Relay egress ranges -> the "proxy" badge
+#   Google, Bing and Apple crawler address lists -> which search engine visits are real
 #
 # Everything is looked up on this box: visitor IPs are never sent to a third party
 # (until ROP-341 this box sent them to ip-api.com over plain HTTP; it no longer does).
@@ -91,6 +92,23 @@ if curl -fsSL --max-time 120 "$APPLE_URL" -o "$WORK/apple.csv" \
 else
     log "ERROR Apple Private Relay download failed or too short; keeping the current copy"; rc=1
 fi
+
+# The search engines' own address lists, so the visitor reports can tell a real Googlebot from a pretend one
+# (visitor_rules.py, ROP-463). Same files as FFC's geo-filter-update.sh. A list must parse and not be nearly empty.
+for U in https://developers.google.com/static/crawling/ipranges/common-crawlers.json \
+         https://developers.google.com/static/crawling/ipranges/special-crawlers.json \
+         https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers-google.json \
+         https://www.bing.com/toolbox/bingbot.json \
+         https://search.developer.apple.com/applebot.json; do
+    F="$(basename "$U")"
+    if curl -fsSL --max-time 60 "$U" -o "$WORK/$F" && /usr/bin/python3 -I -c \
+        "import json,sys; sys.exit(len(json.load(open(sys.argv[1]))['prefixes']) < 5)" "$WORK/$F" 2>/dev/null; then
+        install -o root -g root -m 644 "$WORK/$F" "$DEST/.$F.new" && mv -f "$DEST/.$F.new" "$DEST/$F" \
+            || { rm -f "$DEST/.$F.new"; log "ERROR $F: could not write the new copy; keeping the current one"; rc=1; }
+    else
+        log "ERROR $F: download failed or not a list; keeping the current copy"; rc=1
+    fi
+done
 
 # Last line = the result: without it "Apple ... installed" above hid a failed MaxMind download
 # from the checks page's good-result rule (ROP-439; same on ropo.uk).

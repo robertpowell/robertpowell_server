@@ -6,6 +6,12 @@ this reads Apache access logs and nothing else. Visitor addresses are placed wit
 MaxMind GeoLite2 City + ASN databases and Apple's Private Relay ranges held on this box
 (/var/lib/site-visitor-report/geo, refreshed weekly by site-report-geodata, ROP-341); no
 address is ever sent to a third party.
+
+Who counts as a visitor is decided in /usr/local/lib/site-visitor-report/visitor_rules.py, for these emails
+and for the monthly one (`--monthly`, cron on the 1st, all sites in one email; ROP-463).
+
+Env: REPORT_TEST=1 "[TEST] " subject prefix; REPORT_SITE=x only that site; REPORT_OUT=dir write .eml files
+there and send nothing; REPORT_MONTH=YYYY-MM with --monthly; REPORT_LIB=dir load the shared rules from there.
 """
 import email.utils
 import html, ipaddress, json, os, re, subprocess, sys, urllib.parse, urllib.request
@@ -16,6 +22,17 @@ from email.mime.text import MIMEText
 from math import asin, cos, log10, radians, sin, sqrt
 
 import maxminddb
+
+# Who counts as a visitor, and the monthly email, are shared with ropo.uk (ROP-463, 1 Jan 2027):
+# the same three files on both boxes, in a root-only folder. Without them the old counting is used and said so.
+sys.path.insert(0, os.environ.get("REPORT_LIB") or "/usr/local/lib/site-visitor-report")
+try:
+    import visitor_rules as vr
+    import visitor_month as vm
+    RULES_ERROR = ""
+except Exception as _e:
+    vr = vm = None
+    RULES_ERROR = f"{type(_e).__name__}: {_e}"
 
 LOGDIR = "/var/log/apache2"
 TO = "mail@robertpowell.com"
@@ -313,6 +330,48 @@ def read(path, want_vhost=None):
     return rows
 
 
+# ---------- who counts as a visitor (shared rules, ROP-463) ----------
+# This box itself, and the other servers that watch it (ropo.uk, FFC, the tailnet).
+SELF_IP = re.compile(r"^(127\.|::1$|178\.62\.75\.145$|2a03:b0c0:1:e0:0:1:b4e7:8001$|10\.)")
+MONITOR_IP = re.compile(r"^(46\.101\.0\.165$|2a03:b0c0:1:e0:0:1:2a66:1001$|46\.101\.66\.155$|"
+                        r"100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|fd7a:115c:a1e0:)")
+NOT_PAGE = re.compile(r"/(api|static|assets|vendor)/|/healthz$", re.I)
+
+
+def rules_box(gcache):
+    """This box as visitor_rules.py needs it."""
+    return vr.Box(
+        sites=[s for s, _, on in SITES if on], logs=[(os.path.join(LOGDIR, f), s) for s, f, on in SITES if on],
+        asset=ASSET, not_page=NOT_PAGE, bot=BOT, hosting=HOSTING,
+        org=lambda ip: gcache.get(ip)["isp"], relay=lambda ip: gcache.get(ip)["proxy"],
+        skip=lambda ip: bool(SELF_IP.match(ip)), mine=lambda ip: KNOWN_IPS.get(ip, ""),
+        monitor=lambda ip: bool(MONITOR_IP.match(ip)), lists=GEO_DIR,
+        # the blog's admin pages and the servers page's data, signed in, or a page opened from a private link
+        owner=re.compile(r"^/admin/(?!login)|^/servers/status\.php|^/(commit|servers)/\?t=\w{20,}", re.I),
+        signin=re.compile(r"^/(admin|servers|commit)/", re.I),
+        private=re.compile(r"^/(admin|servers|commit)/", re.I))
+
+
+def sort_day(gcache):
+    """(verdicts for the last HOURS hours, or None, and a note when the old counting had to be used)."""
+    try:
+        if vr is None:
+            raise RuntimeError(RULES_ERROR)
+        now = datetime.now(timezone.utc)
+        res = vr.sort_visitors(rules_box(gcache), now - timedelta(hours=HOURS), now + timedelta(minutes=5))
+        return res, "; ".join(f"visitor sorting is partial, {m}" for m in res.missing)
+    except Exception as e:
+        print(f"WARNING visitor sorting failed, old counting used: {type(e).__name__}: {e}", file=sys.stderr)
+        return None, f"visitor sorting failed ({type(e).__name__}), so bots may be counted as visitors today"
+
+
+PRIVATE_QUERY = re.compile(r"([?&](?:token|t|key|code|sig)=)[^&\s]{8,}", re.I)
+
+
+def show_path(p):
+    return PRIVATE_QUERY.sub(r"\g<1>(private)", p)
+
+
 def esc(s):
     return html.escape(str(s or ""))
 
@@ -558,7 +617,7 @@ def closeness(others, watch_ring):
 
 
 def render_site(label, vis, pages, bots, day, home, watch_ring, contacts=0, status="", tracked=None,
-                f2b=None, site_ips=frozenset(), gcache=None, clicks=None):
+                f2b=None, site_ips=frozenset(), gcache=None, clicks=None, missing=None, left=None):
     banned_rows = [v for v in vis if v.get("banned")]
     vis = [v for v in vis if not v.get("banned")]
     guests = [v for v in vis if not v.get("known")]
@@ -584,7 +643,8 @@ def render_site(label, vis, pages, bots, day, home, watch_ring, contacts=0, stat
     # Most read = pages actually served. Requests answered 404 or 410 (old WordPress addresses,
     # probes) get their own table instead; redirects and refusals are in neither (RP, 28 Nov 2026).
     top = Counter(r["path"] for r in pages if r.get("status") in SERVED).most_common(7)
-    missing = Counter(r["path"] for r in pages if r.get("status") in GONE)
+    # Counted before the sorting, so old addresses and probes that machines ask for still show (ROP-463).
+    missing = missing if missing is not None else Counter(r["path"] for r in pages if r.get("status") in GONE)
     miss_title = (f'Not found (404 / 410) &middot; {sum(missing.values())} request{"" if sum(missing.values()) == 1 else "s"} '
                   f'for {len(missing)} address{"" if len(missing) == 1 else "es"}'
                   + (f' &middot; top {NOT_FOUND_ROWS}' if len(missing) > NOT_FOUND_ROWS else ''))
@@ -699,7 +759,7 @@ def render_site(label, vis, pages, bots, day, home, watch_ring, contacts=0, stat
   <th align="left" style="{th}">From {HOME_OUTCODE}</th>
   <th align="left" style="{th}">Network &amp; pages</th><th align="right" style="{th}">Hits</th></tr>
   {rows_html(shown, "No visitor read " + str(MIN_HITS) + " or more pages in the last 24 hours." if vis else "No human visitors in the last 24 hours.")}</table>{quiet_note}</td></tr>
-
+{vm.daily_box(sys.modules[__name__], left) if left else ""}
 {banned_section(banned_rows, th)}
 
 {fail2ban_box(f2b, label, site_ips, gcache or {}, th) if f2b else ""}
@@ -714,7 +774,9 @@ def render_site(label, vis, pages, bots, day, home, watch_ring, contacts=0, stat
  Apache access log for <b>{link(label, label + "/", INK)}</b> &mdash; <b>no cookies, no tracking pixel, no JavaScript</b>.
  Distance is from <b>{HOME_OUTCODE}</b>, using ONS postcode centroids where the visitor resolves to a
  UK postcode. It is approximate: the postcode is an outward district at best and the co-ordinates are
- a town centroid, not a person. Rows tagged <i>hosting</i> or <i>proxy</i> are machines.
+ a town centroid, not a person. A visitor is an address that read a page as a browser does, or came from a search.
+ Addresses that behave like a machine are left out, listed by reason under "Not counted as visitors", and count as bot
+ hits (the monthly email uses the same rules). <i>proxy</i> = Apple iCloud Private Relay; <i>hosting</i> = a data centre or VPN.
  </div></td></tr>
 </table></td></tr></table></body></html>'''
 
@@ -1141,9 +1203,15 @@ def send(subject, html_body, text_body, sender):
     msg["Date"] = email.utils.formatdate(localtime=True)
     msg.attach(MIMEText(text_body or "No traffic.", "plain", "utf-8"))
     msg.attach(MIMEText(html_body, "html", "utf-8"))
+    if os.environ.get("REPORT_OUT"):        # tests: write the email, send nothing
+        name = re.sub(r"[^\w.-]+", "_", email.utils.parseaddr(sender)[0] or sender.split(" <")[0])
+        with open(os.path.join(os.environ["REPORT_OUT"], f"{name}.eml"), "wb") as f:
+            f.write(msg.as_bytes())
+        return
     envelope = email.utils.parseaddr(sender)[1] or sender
     p = subprocess.Popen(["/usr/sbin/sendmail", "-t", "-oi", "-f", envelope], stdin=subprocess.PIPE)
     p.communicate(msg.as_bytes())
+    return p.returncode
 
 
 def send_summary(items, skipped, day, tag):
@@ -1209,11 +1277,15 @@ def main():
     f2b = fail2ban_data()
     fb = fail2ban_status(f2b)
     gi, wf = geoip_status(), waf_status()
+    sorted_day, sort_note = sort_day(gcache)
     # The report's own geodata (City/ASN/Private Relay files) shares the GeoIP row.
     if gcache.problems:
         gi = (WARN if gi[0] == GOOD else gi[0], gi[1], gi[2] + "; report geodata: " + "; ".join(gcache.problems))
     else:
         gi = (gi[0], gi[1], gi[2] + f"; report geodata {gcache.ages.get('GeoLite2-City.mmdb', '?')} d old")
+    if sort_note:
+        gi = (WARN if gi[0] == GOOD else gi[0], gi[1], gi[2] + "; " + sort_note)
+    known_ips = {**KNOWN_IPS, **({ip: KNOWN_IPS.get(ip) or "You (signed in)" for ip in sorted_day.owner} if sorted_day else {})}
     # every IP banned in 24 h, for the top-countries table (about 230 a day = 3 batch calls)
     geo(sorted({ip for ip, _ in f2b["ban_ips"]} | {ip for ip, _, _ in f2b["top"]}), gcache)
     status = status_html(bk, gt, db, fb, gi, wf)
@@ -1226,9 +1298,13 @@ def main():
         if not on or (only and only != label):
             continue
         rows = read(os.path.join(LOGDIR, logfile))
-        vis, pages, bots = visitors_for(rows, gcache, pcc, home, KNOWN_IPS, bans)
+        missing = Counter(r["path"] for r in rows if not r["bot"] and not r["ip"].startswith("127.")
+                          and not r["asset"] and r["status"] in GONE)
+        left = vr.apply_daily(sorted_day, label, rows) if sorted_day else None
+        vis, pages, bots = visitors_for(rows, gcache, pcc, home, known_ips, bans)
         guests = [v for v in vis if not v.get("known") and not v.get("banned")]
-        if SKIP_EMPTY and not guests and not pages:
+        # a site that only machines opened still gets its email, as before the sorting (ROP-463)
+        if SKIP_EMPTY and not guests and not pages and not any("sorted" in r for r in rows):
             print(f"  {label}: nothing to report, skipped")
             skipped.append(label)
             continue
@@ -1246,7 +1322,7 @@ def main():
         clicks = outbound_clicks(label, rows)
         text = status_text(bk, gt, db, fb, gi, wf) + f"Contacts sent via the form: {contacts}\n" + (
             f"{OUTBOUND[label][1]}: {clicks[0]} ("
-            + ", ".join(f"{k} {v}" for k, v in clicks[1].items()) + ")\n" if clicks is not None else "") + "\n" + text
+            + ", ".join(f"{k} {v}" for k, v in clicks[1].items()) + ")\n" if clicks is not None else "") + (vm.daily_text(left) if left else "") + "\n" + text
         text += "\n\n" + fail2ban_text(f2b) + "\n" + countries_text(
             ban_countries(f2b, lambda ip: gcache.get(ip, {}).get("country", "")))
         if tracked is not None:
@@ -1255,7 +1331,7 @@ def main():
                 for r in tracked[:20])
         site_ips = {r["ip"] for r in rows}
         send(subject, render_site(label, vis, pages, bots, day, home, ring, contacts, status, tracked,
-                                  f2b, site_ips, gcache, clicks), text, sender_for(label))
+                                  f2b, site_ips, gcache, clicks, missing, left), text, sender_for(label))
         sent += 1
         extra = [f"{contacts} contact{'' if contacts == 1 else 's'} sent"] if contacts else []
         if clicks is not None:
@@ -1279,5 +1355,29 @@ def main():
         print("summary EMAIL FAILED\n" + broke)
 
 
+def main_monthly():
+    """One email for the month before, all sites together (ROP-463). Cron runs it on the 1st."""
+    global KNOWN_IPS
+    if vr is None:
+        raise RuntimeError(f"shared visitor rules not loaded: {RULES_ERROR}")
+    KNOWN_IPS = {**KNOWN_IPS, **learned()}
+    gcache, pcc = Geo(), jload(PC_CACHE)
+    subject, page, text, line = vm.run(
+        sys.modules[__name__], rules_box(gcache), "robertpowell.net", gcache, pcc, outcode(HOME_OUTCODE, pcc), banned(),
+        show_path, gcache.problems, os.environ.get("REPORT_MONTH"), "[TESTING] " if os.environ.get("REPORT_TEST") else "")
+    if send(subject, page, text, f"robertpowell.net monthly <{FROM_USER}@robertpowell.net>"):
+        raise RuntimeError("sendmail did not accept the email")
+    jsave(PC_CACHE, pcc)
+    print(f"  {line}\n1 email(s) {'written' if os.environ.get('REPORT_OUT') else 'sent'}")
+
+
 if __name__ == "__main__":
-    main()
+    if "--monthly" in sys.argv[1:]:
+        try:
+            main_monthly()
+        except Exception:
+            import traceback
+            print(traceback.format_exc() + "monthly EMAIL FAILED")
+            sys.exit(1)
+    else:
+        main()
