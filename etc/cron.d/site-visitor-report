@@ -1,9 +1,11 @@
 # Standard daily visitor report: one email per site, all from the same template (ROP-320).
 # 08:00 (moved from 08:15 on 2026-10-28, the Fail2Ban email it followed is gone). Replaced blog-visitor-report (Sep 2026) and the
 # legacy robertpowell.net visitor-report.php at 09:00 (retired 2026-10-28).
+# UK time all year (RoPo, 1 Jan 2027): cron runs in UTC, so each line fires at both possible hours and the
+# London-time guard lets one through. Same as ropo.uk.
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-0 8 * * * root /usr/local/bin/site-visitor-report.py >> /var/log/visitor-report-all.log 2>&1
-# The month before, all sites in one email: the 1st at 08:15 UTC (ROP-463). Who counts as a visitor, for both
+0 7,8 * * * root [ "$(TZ=Europe/London date +\%H:\%M)" = "08:00" ] && /usr/local/bin/site-visitor-report.py >> /var/log/visitor-report-all.log 2>&1
+# The month before, all sites in one email: the 1st at 08:15 UK time (ROP-463). Who counts as a visitor, for both
 # emails, is in /usr/local/lib/site-visitor-report (the same three files as on ropo.uk).
-15 8 1 * * root /usr/local/bin/site-visitor-report.py --monthly >> /var/log/site-visitor-report-monthly.log 2>&1
+15 7,8 1 * * root [ "$(TZ=Europe/London date +\%H:\%M)" = "08:15" ] && /usr/local/bin/site-visitor-report.py --monthly >> /var/log/site-visitor-report-monthly.log 2>&1

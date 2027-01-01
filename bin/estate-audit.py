@@ -63,6 +63,12 @@ SPF_KNOWN = {"ip4:178.62.75.145", "ip4:188.166.137.38", "ip6:2a03:b0c0:1:e0:0:1:
 MAIL_SUBDOMAINS = {"reports.robertpowell.co", "in.reports.robertpowell.co"}
 MAIL_HOSTS = {"mx.reports.robertpowell.co"}
 
+# Bounce addresses for the standby mail route through Amazon SES, London (ROP-461, 31 Dec 2026): Amazon needs
+# its own MX and SPF on this name. Exactly these values are expected; anything else, or nothing, is a failure.
+# Delete the line here when the records go (or when SES is given up).
+SES_BOUNCE = {"bounce.ropo.uk": "feedback-smtp.eu-west-2.amazonses.com"}
+SES_SPF = "v=spf1 include:amazonses.com ~all"
+
 
 def smtp_cert_days(host):
     """Days left on the certificate a mail host serves after STARTTLS, verified for its name."""
@@ -321,8 +327,17 @@ def audit():
         for r in mx:
             if r["content"] != "." and not dig("A", r["content"], "@" + RESOLVER):
                 bad("MX", f"MX target does not resolve: {r['content']}")
-            if r["content"] != "." and r["name"] not in (n, "*." + n) and r["name"] not in MAIL_SUBDOMAINS:
+            if r["content"] != "." and r["name"] not in (n, "*." + n) and r["name"] not in MAIL_SUBDOMAINS \
+                    and r["name"] not in SES_BOUNCE:
                 bad("MX", f"MX on unexpected name {r['name']}")
+        for h, target in SES_BOUNCE.items():
+            if h.endswith("." + n):
+                got = sorted(r["content"] for r in mx if r["name"] == h)
+                if got != [target]:
+                    bad("MX", f"{h}: Amazon bounce MX should be {target} (got {', '.join(got) or 'none'})")
+                got = [r["content"].strip('"') for r in rs if r["type"] == "TXT" and r["name"] == h and "v=spf1" in r["content"]]
+                if got != [SES_SPF]:
+                    bad("SPF", f"{h}: Amazon bounce SPF should be {SES_SPF} (got {'; '.join(got) or 'none'})")
         if wmx and wmx != apexmx:
             bad("MX", f"wildcard MX {wmx} differs from apex {apexmx}")
         done("MX", "no mail (null MX)" if nomail else ", ".join(x.split(".")[0] for x in apexmx))
