@@ -1,5 +1,7 @@
 # Daily Visitor Report
 
+**Updated 1 January 2027** (ROP-462): after the site emails, one extra summary email goes out with a single table: every site with its visitors, pages, banned and bots, and a total. The site emails are unchanged. If the summary fails, the site emails have already gone and the log ends with "summary EMAIL FAILED". A `REPORT_SITE` run has no summary.
+
 **Updated 28 November 2026**: the email now has a phone layout (it fills a portrait iPhone screen instead of rendering as a shrunken 650 px page), visitors are listed busiest first and limited to those worth reading, "Most read" counts only pages that were actually served, and a new "Not found" table summarises the 404/410 addresses people asked for. Versioned assets (`style.css?v=3`) are no longer counted as page views, so view counts fell slightly from this date. The source below is the live script.
 
 Earlier, 3 November 2026: visitor locations come from MaxMind GeoLite2 and Apple Private Relay files held on the box, refreshed weekly, exactly as ropo.uk does it; ip-api.com is no longer used anywhere on the server.

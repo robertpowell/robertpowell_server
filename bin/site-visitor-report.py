@@ -536,6 +536,27 @@ def banned_section(rows, th):
             f'closeness summary above.</div></td></tr>')
 
 
+def closeness(others, watch_ring):
+    """The "How close to home" line: the nearest real visitors of one site, as HTML."""
+    local = sorted([v for v in others if v.get("dist") is not None and v["dist"] <= NEAR_KM],
+                   key=lambda v: v["dist"])
+    hits = [v for v in others if v.get("outcode") in watch_ring]
+    nearest = min((v for v in others if v.get("dist") is not None),
+                  key=lambda v: v["dist"], default=None)
+    if hits:
+        headline = (f'<span style="color:{A};font-weight:700">{len(hits)} from {WATCH_OUTCODE} '
+                    f'or next to it</span>')
+    elif local:
+        headline = (f'<span style="color:{A};font-weight:700">{len(local)} within {NEAR_KM} km '
+                    f'of {HOME_OUTCODE}</span>')
+    elif nearest:
+        headline = (f'Nearest was <b>{esc(nearest["city"] or nearest["country"])}</b>, '
+                    f'{nearest["dist"]:.0f} km away')
+    else:
+        headline = "Nobody close enough to place"
+    return headline
+
+
 def render_site(label, vis, pages, bots, day, home, watch_ring, contacts=0, status="", tracked=None,
                 f2b=None, site_ips=frozenset(), gcache=None, clicks=None):
     banned_rows = [v for v in vis if v.get("banned")]
@@ -551,23 +572,8 @@ def render_site(label, vis, pages, bots, day, home, watch_ring, contacts=0, stat
                   f'{quiet} more visitor{"" if quiet == 1 else "s"} with fewer than {MIN_HITS} page views '
                   f'{"is" if quiet == 1 else "are"} not listed (counted in the tiles above). '
                   f'Anyone within {NEAR_KM} km is always listed.</div>') if quiet else ""
-    local = sorted([v for v in others if v.get("dist") is not None and v["dist"] <= NEAR_KM],
-                   key=lambda v: v["dist"])
     gu = [v for v in others if v.get("is_gu")]
-    hits = [v for v in others if v.get("outcode") in watch_ring]
-    nearest = min((v for v in others if v.get("dist") is not None),
-                  key=lambda v: v["dist"], default=None)
-    if hits:
-        headline = (f'<span style="color:{A};font-weight:700">{len(hits)} from {WATCH_OUTCODE} '
-                    f'or next to it</span>')
-    elif local:
-        headline = (f'<span style="color:{A};font-weight:700">{len(local)} within {NEAR_KM} km '
-                    f'of {HOME_OUTCODE}</span>')
-    elif nearest:
-        headline = (f'Nearest was <b>{esc(nearest["city"] or nearest["country"])}</b>, '
-                    f'{nearest["dist"]:.0f} km away')
-    else:
-        headline = "Nobody close enough to place"
+    headline = closeness(others, watch_ring)
     chips = "".join(
         f'<span style="display:inline-block;font:600 11px/1.7 ui-monospace,monospace;color:#fff;'
         f'background:{A if v.get("outcode") in watch_ring else INDIGO};padding:2px 7px;'
@@ -1140,6 +1146,44 @@ def send(subject, html_body, text_body, sender):
     p.communicate(msg.as_bytes())
 
 
+def send_summary(items, skipped, day, tag):
+    """One extra email with one table: every site on this box and its totals (ROP-462, 1 Jan 2027).
+    The per-site emails are separate and unchanged; this only repeats their counts."""
+    tot = lambda k: sum(x[k] for x in items)
+    num = f'padding:9px 10px;border-bottom:1px solid {RULE};font:600 13px ui-monospace,monospace;text-align:right;white-space:nowrap'
+    th = (f'padding:8px 10px;font:600 9px ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase;'
+          f'color:{FNT};border-bottom:1px solid {RULE}')
+    name = f'padding:9px 12px;border-bottom:1px solid {RULE};font:600 13px -apple-system,Segoe UI,Arial,sans-serif;color:{INK}'
+    small = f'font:11px/1.5 -apple-system,Segoe UI,Arial,sans-serif;color:{MUT};margin-top:2px'
+    cells = lambda x: (f'<td style="{num};color:{A}">{x["visitors"]}</td><td style="{num};color:{INK}">{x["pages"]}</td>'
+                       f'<td style="{num};color:{"#b3261e" if x["banned"] else FNT}">{x["banned"]}</td>'
+                       f'<td style="{num};color:{FNT}">{x["bots"]}</td></tr>')
+    trs = "".join(
+        f'<tr><td style="{name}">{link(x["label"], x["label"] + "/", INK)}<div style="{small}">{x["near"]}'
+        + (f'<br><span style="color:{GOOD}">{esc(", ".join(x["extra"]))}</span>' if x["extra"] else "")
+        + f'</div></td>{cells(x)}' for x in items)
+    total = {k: tot(k) for k in ("visitors", "pages", "banned", "bots")}
+    trs += f'<tr style="background:{BG}"><td style="{name};font-weight:700">All sites</td>{cells(total)}'
+    none = (f'<div style="font:11px/1.6 ui-monospace,monospace;color:{FNT};margin-top:6px">No visits, so no email of '
+            f'their own: {esc(", ".join(skipped))}</div>') if skipped else ""
+    page = f'''<!doctype html><html><head>{MOBILE_CSS}</head><body style="margin:0;padding:0;background:{BG}">
+<table class="wrap" width="100%" cellpadding="0" cellspacing="0" style="background:{BG};padding:24px 12px">
+<tr><td align="center"><table width="650" cellpadding="0" cellspacing="0" style="max-width:650px;width:100%">
+<tr><td style="padding-bottom:18px"><div style="font:700 20px/1.15 -apple-system,Segoe UI,Arial,sans-serif;color:{INK}">All sites on robertpowell.net</div>
+<div style="font:13px -apple-system,Segoe UI,Arial,sans-serif;color:{MUT};margin-top:2px">{day}, last 24 hours</div></td></tr>
+<tr><td><table class="sec" width="100%" cellpadding="0" cellspacing="0" style="background:{SURF};border:1px solid {RULE};border-collapse:collapse">
+<tr style="background:{BG}"><th align="left" style="{th}">Site</th><th align="right" style="{th}">Visitors</th><th align="right" style="{th}">Pages</th>
+<th align="right" style="{th}">Banned</th><th align="right" style="{th}">Bots</th></tr>{trs}</table>{none}</td></tr>
+</table></td></tr></table></body></html>'''
+    row = lambda n, x: f'{n:<26}{x["visitors"]:>9}{x["pages"]:>8}{x["banned"]:>8}{x["bots"]:>8}'
+    text = "\n".join([f'{"Site":<26}{"Visitors":>9}{"Pages":>8}{"Banned":>8}{"Bots":>8}']
+                     + [row(x["label"], x) + (f'   {", ".join(x["extra"])}' if x["extra"] else "") for x in items]
+                     + [row("All sites", total)] + ([f'No visits: {", ".join(skipped)}'] if skipped else [])) + "\n"
+    subject = (f'{tag}All sites on robertpowell.net — {total["visitors"]} visitor{"" if total["visitors"] == 1 else "s"} '
+               f'on {len(items)} site{"" if len(items) == 1 else "s"}, {day}')
+    send(subject, page, text, f"robertpowell.net summary <{FROM_USER}@robertpowell.net>")
+
+
 def main():
     global KNOWN_IPS
     KNOWN_IPS = {**KNOWN_IPS, **learned()}
@@ -1176,7 +1220,7 @@ def main():
     day = datetime.now().strftime("%A %-d %B %Y")
     tag = "[TEST] " if os.environ.get("REPORT_TEST") else ""
     only = os.environ.get("REPORT_SITE", "")
-    sent = 0
+    sent, items, skipped = 0, [], []
 
     for label, logfile, on in SITES:
         if not on or (only and only != label):
@@ -1186,6 +1230,7 @@ def main():
         guests = [v for v in vis if not v.get("known") and not v.get("banned")]
         if SKIP_EMPTY and not guests and not pages:
             print(f"  {label}: nothing to report, skipped")
+            skipped.append(label)
             continue
         subject = (f"{tag}{label} — {len(guests)} visitor"
                    f"{'s' if len(guests) != 1 else ''}, {day}")
@@ -1212,10 +1257,26 @@ def main():
         send(subject, render_site(label, vis, pages, bots, day, home, ring, contacts, status, tracked,
                                   f2b, site_ips, gcache, clicks), text, sender_for(label))
         sent += 1
+        extra = [f"{contacts} contact{'' if contacts == 1 else 's'} sent"] if contacts else []
+        if clicks is not None:
+            extra.append(f"{clicks[0]} clicked through")
+        items.append({"label": label, "visitors": len(guests), "pages": len(pages), "bots": len(bots), "extra": extra,
+                      "banned": sum(1 for v in vis if v.get("banned")), "near": closeness(guests, ring)})
         print(f"  {label}: sent — {len(guests)} visitors, {len(pages)} views, {len(bots)} bot")
 
     jsave(PC_CACHE, pcc)
+    broke = ""
+    if items and not only:              # the summary can never stop or repeat a site's own email
+        try:
+            send_summary(items, skipped, day, tag)
+            sent += 1
+            print(f"  summary: {'sent'} — {len(items)} sites")
+        except Exception:
+            import traceback
+            broke = traceback.format_exc()
     print(f"{sent} email(s) sent")
+    if broke:                           # after the count, so the checks page reads it as a failure
+        print("summary EMAIL FAILED\n" + broke)
 
 
 if __name__ == "__main__":
