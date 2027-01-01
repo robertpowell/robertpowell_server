@@ -67,8 +67,9 @@ MAIL_HOSTS = {"mx.reports.robertpowell.co"}
 # Bounce addresses for the standby mail route through Amazon SES, London (ROP-461, 31 Dec 2026): Amazon needs
 # its own MX and SPF on this name. Exactly these values are expected; anything else, or nothing, is a failure.
 # Delete the line here when the records go (or when SES is given up).
-SES_BOUNCE = {"bounce.ropo.uk": "feedback-smtp.eu-west-2.amazonses.com",              # London
-              "bounce-ireland.ropo.uk": "feedback-smtp.eu-west-1.amazonses.com"}      # Ireland
+SES_BOUNCE = {f"{h}.{d}": f"feedback-smtp.{r}.amazonses.com"      # both regions stay in step (ROP-461)
+              for d in ("ropo.uk", "ropo.co", "ropo.work", "ropo.ltd", "ropo.co.uk")
+              for h, r in (("bounce", "eu-west-2"), ("bounce-ireland", "eu-west-1"))}      # London, Ireland
 SES_SPF = "v=spf1 include:amazonses.com ~all"
 
 
