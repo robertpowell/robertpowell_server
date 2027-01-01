@@ -33,8 +33,9 @@ CERT_MIN_DAYS = 14           # Let's Encrypt renews at 30 days left; under 14 me
 CERT_SHORT_LIFE = 10         # a certificate valid for fewer days than this in total is a 6-day one
 CERT_SHORT_MIN_DAYS = 2      # ...and is renewed with about 3 days left; under 2 means renewal is failing
 
-# Zones left out entirely (RP, 25 Nov 2026: Verity's domain is not ours to tidy yet).
-SKIP_ZONES = {"veritypowell.com"}
+# Zones left out entirely; shown as "Not checked" in the report. Empty since 1 Jan 2027: veritypowell.com is
+# checked like the rest (RoPo), now that the five Verity domains are on ropo.uk (ROP-455).
+SKIP_ZONES = set()
 
 # Only zones in RoPo's own Cloudflare account are ours (ROP-426, 22 Dec 2026). The token also sees accounts
 # RoPo has been given access to; their zones are someone else's to run, so they are named in the report but
